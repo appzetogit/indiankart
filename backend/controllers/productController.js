@@ -4,7 +4,7 @@ import Category from '../models/Category.js';
 import SubCategory from '../models/SubCategory.js';
 import { resolveStateFromIp, getClientIp } from '../utils/geoState.js';
 import { canonicalizeState } from '../utils/indianStates.js';
-import { recordShopEvents, requestContext, isBotRequest } from '../utils/shopEvents.js';
+import { recordShopEvents, requestContextAsync, isBotRequest } from '../utils/shopEvents.js';
 import { uploadBufferToCloudinary } from '../utils/cloudinaryUpload.js';
 import PortalSession from '../models/PortalSession.js';
 import ExcelJS from 'exceljs';
@@ -1104,13 +1104,17 @@ export const incrementProductView = async (req, res) => {
         await product.save();
 
         if (!isBotRequest(req)) {
-            recordShopEvents([{
-                type: 'view',
-                productId: product.id,
-                productName: product.name,
-                price: Number(product.price) || 0,
-                ...requestContext(req, normalizedState === 'Unknown' ? '' : normalizedState)
-            }]);
+            // State: what the page sent, else the customer's own address or
+            // orders, else the IP guess. Not awaited: never slows the page.
+            requestContextAsync(req, req.body?.state)
+                .then((context) => recordShopEvents([{
+                    type: 'view',
+                    productId: product.id,
+                    productName: product.name,
+                    price: Number(product.price) || 0,
+                    ...context
+                }]))
+                .catch(() => {});
         }
 
         const stateBreakdown = getSortedStateBreakdown(product.viewStatsByState);

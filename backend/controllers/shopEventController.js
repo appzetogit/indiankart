@@ -4,7 +4,7 @@ import Product from '../models/Product.js';
 import Cart from '../models/Cart.js';
 import Order from '../models/Order.js';
 import User from '../models/User.js';
-import { recordShopEvents, requestContext, isBotRequest, formatVariant, getDevice } from '../utils/shopEvents.js';
+import { recordShopEvents, requestContextAsync, isBotRequest, formatVariant, getDevice } from '../utils/shopEvents.js';
 import { getClientIp } from '../utils/geoState.js';
 
 // Actions the website may report. Views are recorded by the product view
@@ -72,7 +72,7 @@ export const trackShopEvent = async (req, res) => {
         if (!product) return;
 
         const variant = formatVariant(req.body?.variant);
-        const context = requestContext(req, req.body?.state);
+        const context = await requestContextAsync(req, req.body?.state);
         const dedupeKey = `${context.sessionId || ip}|${type}|${productId}|${variant}`;
         if (isDuplicate(dedupeKey)) return;
 
@@ -126,9 +126,12 @@ const percent = (part, whole) => (whole > 0 ? Number(((part / whole) * 100).toFi
 export const getShopInsights = async (req, res) => {
     try {
         const { start, end } = parseRange(req);
-        const match = { createdAt: { $gte: start, $lte: end } };
+        const rangeMatch = { createdAt: { $gte: start, $lte: end } };
+        // Optional state filter (?state=Bihar) narrows every figure below.
+        const stateFilter = String(req.query.state || '').trim();
+        const match = stateFilter ? { ...rangeMatch, state: stateFilter } : rangeMatch;
 
-        const [byType, byProduct, recent] = await Promise.all([
+        const [byType, byProduct, recent, byState, byProductState, byDevice, byHour] = await Promise.all([
             ShopEvent.aggregate([
                 { $match: match },
                 { $group: { _id: '$type', events: { $sum: 1 }, quantity: { $sum: '$quantity' }, sessions: { $addToSet: { $ifNull: ['$sessionId', ''] } } } },
@@ -142,7 +145,24 @@ export const getShopInsights = async (req, res) => {
                 .sort({ createdAt: -1 })
                 .limit(150)
                 .populate('user', 'name phone')
-                .lean()
+                .lean(),
+            // Every state in the date range (never narrowed by the state filter).
+            ShopEvent.aggregate([
+                { $match: rangeMatch },
+                { $group: { _id: { state: '$state', type: '$type' }, events: { $sum: 1 }, sessions: { $addToSet: '$sessionId' }, value: { $sum: { $cond: [{ $eq: ['$type', 'order'] }, { $multiply: ['$price', '$quantity'] }, 0] } } } }
+            ]),
+            ShopEvent.aggregate([
+                { $match: { ...match, type: { $in: ['view', 'add_to_cart', 'order'] } } },
+                { $group: { _id: { productId: '$productId', state: '$state' }, events: { $sum: 1 } } }
+            ]),
+            ShopEvent.aggregate([
+                { $match: { ...match, type: 'view' } },
+                { $group: { _id: '$device', events: { $sum: 1 } } }
+            ]),
+            ShopEvent.aggregate([
+                { $match: { ...match, type: { $in: ['view', 'add_to_cart', 'order'] } } },
+                { $group: { _id: { hour: { $hour: { date: '$createdAt', timezone: 'Asia/Kolkata' } }, type: '$type' }, events: { $sum: 1 } } }
+            ])
         ]);
 
         const totals = Object.fromEntries(byType.map((entry) => [entry._id, { events: entry.events, quantity: entry.quantity, visitors: entry.visitors }]));
@@ -169,9 +189,19 @@ export const getShopInsights = async (req, res) => {
             }
             productRows.set(_id.productId, row);
         });
+        // Top states per product (by views + cart adds + orders).
+        const statesByProduct = new Map();
+        byProductState.forEach(({ _id, events }) => {
+            const list = statesByProduct.get(_id.productId) || new Map();
+            list.set(_id.state || 'Unknown', (list.get(_id.state || 'Unknown') || 0) + events);
+            statesByProduct.set(_id.productId, list);
+        });
         const productTable = [...productRows.values()]
             .map((row) => ({
                 ...row,
+                topStates: [...(statesByProduct.get(row.productId) || new Map()).entries()]
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([state, count]) => ({ state, count })),
                 cartRate: percent(row.add_to_cart, row.view),
                 orderRate: percent(row.order, row.view),
                 cartToOrder: percent(row.order, row.add_to_cart)
@@ -187,6 +217,7 @@ export const getShopInsights = async (req, res) => {
             variant: event.variant,
             quantity: event.quantity,
             price: event.price,
+            userId: event.user?._id || null,
             customer: String(event.user?.name || '').trim(),
             phone: event.user?.phone || '',
             isGuest: !event.user,
@@ -195,7 +226,34 @@ export const getShopInsights = async (req, res) => {
             createdAt: event.createdAt
         }));
 
+        const stateRows = new Map();
+        byState.forEach(({ _id, events, sessions, value }) => {
+            const key = _id.state || 'Unknown';
+            const row = stateRows.get(key) || { state: key, view: 0, add_to_cart: 0, buy_now: 0, checkout_start: 0, order: 0, remove_from_cart: 0, wishlist_add: 0, quantity_change: 0, visitorSet: new Set(), orderValue: 0 };
+            row[_id.type] = events;
+            (sessions || []).forEach((session) => { if (session) row.visitorSet.add(session); });
+            row.orderValue += value || 0;
+            stateRows.set(key, row);
+        });
+        const totalViews = [...stateRows.values()].reduce((sum, row) => sum + row.view, 0);
+        const states = [...stateRows.values()]
+            .map(({ visitorSet, ...row }) => ({
+                ...row,
+                visitors: visitorSet.size,
+                viewShare: percent(row.view, totalViews),
+                cartRate: percent(row.add_to_cart, row.view),
+                orderRate: percent(row.order, row.view)
+            }))
+            .sort((a, b) => (b.order - a.order) || (b.view - a.view));
+
+        const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, view: 0, add_to_cart: 0, order: 0 }));
+        byHour.forEach(({ _id, events }) => { if (hours[_id.hour]) hours[_id.hour][_id.type] = events; });
+
         res.json({
+            stateFilter,
+            states,
+            devices: byDevice.map(({ _id, events }) => ({ device: _id || 'unknown', count: events })).sort((a, b) => b.count - a.count),
+            hours,
             range: { start, end },
             retentionDays: SHOP_EVENT_RETENTION_DAYS,
             trackingSince: (await ShopEvent.findOne({}).sort({ createdAt: 1 }).select('createdAt').lean())?.createdAt || null,
@@ -266,7 +324,7 @@ export const getProductShopActivity = async (req, res) => {
             name: product?.name || `Product ${productId}`,
             image: product?.image || '',
             daily: [...days.values()],
-            states: pivot(states, 'state').sort((a, b) => b.view - a.view).slice(0, 15),
+            states: pivot(states, 'state').sort((a, b) => b.view - a.view),
             variants: pivot(variants, 'variant').sort((a, b) => (b.add_to_cart + b.buy_now) - (a.add_to_cart + a.buy_now)).slice(0, 15),
             devices: devices.map(({ _id, count }) => ({ device: _id, count }))
         });
@@ -362,6 +420,207 @@ export const revealAbandonedCartPhone = async (req, res) => {
         res.json({ phone: user.phone });
     } catch (error) {
         res.status(500).json({ message: 'Could not load phone number' });
+    }
+};
+
+// @desc    Who viewed / carted / bought a product, one row per person
+// @route   GET /api/shop-events/product/:id/people?type=add_to_cart
+// @access  Private/Admin (productViews)
+const PEOPLE_TYPES = new Set(['view', 'add_to_cart', 'buy_now', 'checkout_start', 'order', 'wishlist_add', 'remove_from_cart']);
+export const getProductPeople = async (req, res) => {
+    try {
+        const productId = Number(req.params.id);
+        const type = String(req.query.type || 'add_to_cart');
+        if (!Number.isFinite(productId) || !PEOPLE_TYPES.has(type)) {
+            return res.status(400).json({ message: 'Invalid product or action' });
+        }
+        const { start, end } = parseRange(req);
+        const stateFilter = String(req.query.state || '').trim();
+        const match = { productId, type, createdAt: { $gte: start, $lte: end }, ...(stateFilter ? { state: stateFilter } : {}) };
+
+        const events = await ShopEvent.find(match).sort({ createdAt: -1 }).limit(2000).lean();
+        // One row per customer, or per visit for guests.
+        const groups = new Map();
+        events.forEach((event) => {
+            const key = event.user ? `u:${event.user}` : `s:${event.sessionId || event._id}`;
+            const group = groups.get(key) || {
+                userId: event.user || null,
+                sessionId: event.sessionId || '',
+                count: 0,
+                quantity: 0,
+                variants: new Set(),
+                states: new Set(),
+                devices: new Set(),
+                firstAt: event.createdAt,
+                lastAt: event.createdAt
+            };
+            group.count += 1;
+            group.quantity += Number(event.quantity) || 1;
+            if (event.variant) group.variants.add(event.variant);
+            if (event.state) group.states.add(event.state);
+            if (event.device) group.devices.add(event.device);
+            if (event.createdAt < group.firstAt) group.firstAt = event.createdAt;
+            if (event.createdAt > group.lastAt) group.lastAt = event.createdAt;
+            groups.set(key, group);
+        });
+
+        const people = [...groups.values()];
+        const userIds = people.map((person) => person.userId).filter(Boolean);
+        const sessionIds = people.filter((person) => !person.userId && person.sessionId).map((person) => person.sessionId);
+        const [users, carts, orders, laterEvents] = await Promise.all([
+            User.find({ _id: { $in: userIds } }).select('name phone email').lean(),
+            Cart.find({ user: { $in: userIds } }).select('user items.productId items.quantity').lean(),
+            Order.find({ user: { $in: userIds }, 'orderItems.product': productId, createdAt: { $gte: start } })
+                .select('user displayId status totalPrice createdAt').sort({ createdAt: -1 }).lean(),
+            // Later orders or removals of this product by the same people.
+            ShopEvent.find({
+                productId,
+                type: { $in: ['order', 'remove_from_cart'] },
+                createdAt: { $gte: start },
+                $or: [{ user: { $in: userIds } }, { sessionId: { $in: sessionIds } }]
+            }).select('type user sessionId createdAt').lean()
+        ]);
+        const userById = new Map(users.map((user) => [String(user._id), user]));
+        const cartByUser = new Map(carts.map((cart) => [String(cart.user), cart]));
+        const ordersByUser = new Map();
+        orders.forEach((order) => {
+            const list = ordersByUser.get(String(order.user)) || [];
+            list.push(order);
+            ordersByUser.set(String(order.user), list);
+        });
+
+        const rows = people.map((person) => {
+            const user = person.userId ? userById.get(String(person.userId)) : null;
+            const mine = laterEvents.filter((event) => (person.userId
+                ? String(event.user) === String(person.userId)
+                : Boolean(event.sessionId) && event.sessionId === person.sessionId));
+            const userOrders = person.userId ? (ordersByUser.get(String(person.userId)) || []) : [];
+            const ordered = type === 'order' || userOrders.length > 0 || mine.some((event) => event.type === 'order');
+            const inCartItem = person.userId
+                ? (cartByUser.get(String(person.userId))?.items || []).find((item) => Number(item.productId) === productId)
+                : null;
+            const removed = !ordered && !inCartItem && mine.some((event) => event.type === 'remove_from_cart' && event.createdAt >= person.firstAt);
+            let status = person.userId ? 'no_order' : 'guest';
+            if (removed) status = 'removed';
+            if (inCartItem) status = 'in_cart';
+            if (ordered) status = 'ordered';
+            return {
+                userId: person.userId,
+                isGuest: !person.userId,
+                name: String(user?.name || '').trim() || (person.userId ? 'Customer' : 'Guest'),
+                phone: user?.phone || '',
+                email: user?.email || '',
+                states: [...person.states],
+                devices: [...person.devices],
+                variants: [...person.variants],
+                times: person.count,
+                quantity: person.quantity,
+                firstAt: person.firstAt,
+                lastAt: person.lastAt,
+                status,
+                cartQuantity: inCartItem ? Number(inCartItem.quantity) || 1 : 0,
+                orders: userOrders.slice(0, 5).map((order) => ({
+                    id: order._id, displayId: order.displayId, status: order.status, total: order.totalPrice, createdAt: order.createdAt
+                }))
+            };
+        }).sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
+
+        const product = (await getProductLookup()).get(productId);
+        res.json({
+            productId,
+            name: product?.name || `Product ${productId}`,
+            type,
+            summary: {
+                people: rows.length,
+                customers: rows.filter((row) => !row.isGuest).length,
+                guests: rows.filter((row) => row.isGuest).length,
+                ordered: rows.filter((row) => row.status === 'ordered').length,
+                inCart: rows.filter((row) => row.status === 'in_cart').length,
+                removed: rows.filter((row) => row.status === 'removed').length
+            },
+            people: rows.slice(0, 500)
+        });
+    } catch (error) {
+        console.error('Product people error:', error);
+        res.status(500).json({ message: 'Could not load people for this product' });
+    }
+};
+
+// @desc    Everything one customer did: actions, cart, wishlist and orders
+// @route   GET /api/shop-events/customer/:userId
+// @access  Private/Admin (productViews)
+export const getCustomerActivity = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
+            return res.status(400).json({ message: 'Invalid customer' });
+        }
+        const userId = new mongoose.Types.ObjectId(req.params.userId);
+        const [user, events, typeCounts, cart, orders, products] = await Promise.all([
+            User.findById(userId).select('name phone email addresses createdAt').lean(),
+            ShopEvent.find({ user: userId }).sort({ createdAt: -1 }).limit(400).lean(),
+            ShopEvent.aggregate([{ $match: { user: userId } }, { $group: { _id: '$type', n: { $sum: 1 } } }]),
+            Cart.findOne({ user: userId }).select('items wishlist updatedAt').lean(),
+            Order.find({ user: userId })
+                .select('displayId status totalPrice paymentMethod createdAt orderItems.name orderItems.qty')
+                .sort({ createdAt: -1 }).limit(30).lean(),
+            getProductLookup()
+        ]);
+        if (!user) return res.status(404).json({ message: 'Customer not found' });
+
+        const describe = (line) => {
+            const product = products.get(Number(line.productId));
+            return {
+                productId: line.productId,
+                name: product?.name || `Product ${line.productId}`,
+                image: line.image || product?.image || '',
+                variant: formatVariant(line.variant),
+                quantity: Number(line.quantity) || 1,
+                price: Number(product?.price) || 0,
+                addedAt: line.addedAt || null
+            };
+        };
+        const defaultAddress = (user.addresses || []).find((address) => address?.isDefault) || (user.addresses || [])[0];
+
+        res.json({
+            customer: {
+                id: user._id,
+                name: String(user.name || '').trim() || 'Customer',
+                phone: user.phone || '',
+                email: user.email || '',
+                joinedAt: user.createdAt,
+                address: defaultAddress
+                    ? [defaultAddress.address, defaultAddress.city, defaultAddress.state, defaultAddress.pincode].filter(Boolean).join(', ')
+                    : ''
+            },
+            counts: Object.fromEntries(typeCounts.map((entry) => [entry._id, entry.n])),
+            cart: (cart?.items || []).map(describe),
+            cartUpdatedAt: cart?.updatedAt || null,
+            wishlist: (cart?.wishlist || []).map(describe),
+            orders: orders.map((order) => ({
+                id: order._id,
+                displayId: order.displayId,
+                status: order.status,
+                total: order.totalPrice,
+                paymentMethod: order.paymentMethod,
+                createdAt: order.createdAt,
+                items: (order.orderItems || []).map((item) => `${item.name}${item.qty > 1 ? ` ×${item.qty}` : ''}`).join(', ')
+            })),
+            timeline: events.map((event) => ({
+                id: event._id,
+                type: event.type,
+                productId: event.productId,
+                productName: event.productName,
+                variant: event.variant,
+                quantity: event.quantity,
+                price: event.price,
+                state: event.state,
+                device: event.device,
+                createdAt: event.createdAt
+            }))
+        });
+    } catch (error) {
+        console.error('Customer activity error:', error);
+        res.status(500).json({ message: 'Could not load customer activity' });
     }
 };
 
