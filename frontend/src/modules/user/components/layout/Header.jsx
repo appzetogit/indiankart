@@ -583,7 +583,10 @@ const Header = () => {
 
                     {/* Search Results Dropdown */}
                     {showSearchDropdown && (
-                        <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-2xl border border-gray-100 z-[100] max-h-[80vh] overflow-y-auto animate-in fade-in slide-in-from-top-2">
+                        <div
+                            data-lenis-prevent
+                            className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-2xl border border-gray-100 z-[100] max-h-[calc(100dvh-268px)] md:max-h-[75vh] overflow-y-auto overscroll-contain touch-pan-y custom-scrollbar animate-in fade-in slide-in-from-top-2"
+                        >
                             {/* Categories & Subcategories Section */}
                             {(searchResults.categories?.length > 0 || searchResults.subCategories?.length > 0) && (
                                 <div className="p-2 border-b border-gray-50">
