@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useProducts, useCategories } from '../../../hooks/useData';
+import API from '../../../services/api';
 import ProductCard from '../components/product/ProductCard';
 import { MdArrowBack, MdFilterList, MdSort, MdClose, MdExpandMore } from 'react-icons/md';
 
@@ -29,6 +30,10 @@ const ProductListingPage = () => {
     const category = searchParams.get('category');
     const subcategory = searchParams.get('subcategory');
     const title = searchParams.get('title'); // Support Custom Title via Query Param
+    // Search results page: /search?q=<text> lists every matching product.
+    const searchQuery = String(searchParams.get('q') || '').trim();
+    const [searchMatches, setSearchMatches] = useState(null);
+    const [searchLoading, setSearchLoading] = useState(false);
     const { products, loading: productsLoading } = useProducts({ lite: true });
     const [filteredProducts, setFilteredProducts] = useState([]);
     const [sortedProducts, setSortedProducts] = useState([]);
@@ -59,8 +64,40 @@ const ProductListingPage = () => {
     }, [subcategory, category, categories, navigate]);
 
     useEffect(() => {
+        if (!searchQuery) {
+            setSearchMatches(null);
+            return undefined;
+        }
+        let cancelled = false;
+        setSearchLoading(true);
+        API.get('/search', { params: { q: searchQuery, limit: 500 } })
+            .then(({ data }) => {
+                if (!cancelled) setSearchMatches(Array.isArray(data?.products) ? data.products : []);
+            })
+            .catch(() => {
+                if (!cancelled) setSearchMatches([]);
+            })
+            .finally(() => {
+                if (!cancelled) setSearchLoading(false);
+            });
+        return () => { cancelled = true; };
+    }, [searchQuery]);
+
+    useEffect(() => {
         window.scrollTo(0, 0);
         if (productsLoading) return;
+
+        if (searchQuery) {
+            if (!searchMatches) return;
+            // Keep the server's ranking; use the full product record for the
+            // card when it is loaded, else the search result itself.
+            const byId = new Map(products.map((product) => [String(product.id ?? product._id), product]));
+            const results = searchMatches.map((match) => byId.get(String(match.id ?? match._id)) || match);
+            setFilteredProducts(results);
+            setSortedProducts(results);
+            return;
+        }
+
         let results = products;
 
         // Filter by Category
@@ -84,7 +121,7 @@ const ProductListingPage = () => {
 
         setFilteredProducts(results);
         setSortedProducts(results);
-    }, [category, subcategory, products, productsLoading]);
+    }, [category, subcategory, products, productsLoading, searchQuery, searchMatches]);
 
     useEffect(() => {
         let updated = [...filteredProducts];
@@ -155,7 +192,7 @@ const ProductListingPage = () => {
                     <MdArrowBack onClick={() => navigate(-1)} className="text-2xl text-gray-700 cursor-pointer" />
                     <div className="flex flex-col">
                         <h1 className="text-sm font-bold text-gray-800 capitalize leading-none">
-                            {title || subcategory || category || 'Products'}
+                            {searchQuery ? `Results for "${searchQuery}"` : (title || subcategory || category || 'Products')}
                         </h1>
                         <span className="text-xs text-gray-500">{sortedProducts.length} items</span>
                     </div>
@@ -219,7 +256,7 @@ const ProductListingPage = () => {
 
             {/* Product Grid */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 px-2">
-                {productsLoading ? (
+                {(productsLoading || searchLoading) ? (
                     <div className="col-span-full text-center py-20">
                         <p className="text-gray-500">Loading products...</p>
                     </div>
@@ -229,7 +266,7 @@ const ProductListingPage = () => {
                     ))
                 ) : (
                     <div className="col-span-full text-center py-20">
-                        <p className="text-gray-500">No products found for this category.</p>
+                        <p className="text-gray-500">{searchQuery ? `No products found for "${searchQuery}".` : 'No products found for this category.'}</p>
                     </div>
                 )}
             </div>

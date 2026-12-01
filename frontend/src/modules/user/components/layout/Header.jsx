@@ -183,7 +183,7 @@ const Header = () => {
 
             setIsSearching(true);
             try {
-                const { data } = await API.get(`/search?q=${searchQuery}`);
+                const { data } = await API.get('/search', { params: { q: searchQuery, limit: 8 } });
                 const normalizedQuery = normalizeSearchText(searchQuery);
                 const fallbackProducts = (searchableProducts || [])
                     .map((product) => {
@@ -253,7 +253,9 @@ const Header = () => {
                 setSearchResults({
                     categories: mergedCategories,
                     subCategories: mergedSubCategories,
-                    products: Array.from(mergedProductsMap.values()).slice(0, 8)
+                    products: Array.from(mergedProductsMap.values()).slice(0, 8),
+                    // How many products match in all; the dropdown shows 8.
+                    totalProducts: Math.max(Number(data?.totalProducts) || 0, mergedProductsMap.size)
                 });
                 setShowSearchDropdown(
                     mergedCategories.length > 0
@@ -452,24 +454,22 @@ const Header = () => {
         setShowSearchDropdown(false);
         setSearchQuery('');
     };
+    const buildSearchRoute = (query) => `/search?q=${encodeURIComponent(String(query || '').trim())}`;
+    // Enter opens every matching product. It used to jump to the first
+    // category or product, so a search for a brand showed only one thing.
+    // A query that is exactly a category name still opens that category.
     const handleSearchSubmit = () => {
-        const firstCategory = searchResults.categories?.[0];
-        const firstSubCategory = searchResults.subCategories?.[0];
-        const firstProduct = searchResults.products?.[0];
-
-        if (firstCategory?.name) {
-            handleSearchSelection(buildCategoryRoute(firstCategory.name));
+        const query = searchQuery.trim();
+        if (!query) return;
+        const normalizedQuery = normalizeSearchText(query);
+        const exactCategory = searchResults.categories?.find(
+            (category) => normalizeSearchText(category?.name) === normalizedQuery
+        );
+        if (exactCategory?.name) {
+            handleSearchSelection(buildCategoryRoute(exactCategory.name));
             return;
         }
-
-        if (firstSubCategory?.name && firstSubCategory?.category?.name) {
-            handleSearchSelection(buildCategoryRoute(firstSubCategory.category.name, firstSubCategory.name));
-            return;
-        }
-
-        if (firstProduct) {
-            handleSearchSelection(`/product/${firstProduct.id || firstProduct._id}`);
-        }
+        handleSearchSelection(buildSearchRoute(query));
     };
 
     return (
@@ -652,6 +652,15 @@ const Header = () => {
                                     <div className="py-8 text-center">
                                         <p className="text-sm text-gray-400 font-medium italic">No products found matching "{searchQuery}"</p>
                                     </div>
+                                )}
+                                {searchResults.products?.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSearchSelection(buildSearchRoute(searchQuery))}
+                                        className="mt-1 w-full rounded-lg bg-blue-50 px-3 py-2.5 text-center text-sm font-bold text-blue-600 transition-colors hover:bg-blue-600 hover:text-white"
+                                    >
+                                        See all {searchResults.totalProducts > searchResults.products.length ? `${searchResults.totalProducts} ` : ''}results for "{searchQuery.trim()}"
+                                    </button>
                                 )}
                             </div>
                         </div>
