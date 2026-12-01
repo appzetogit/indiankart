@@ -899,6 +899,18 @@ const OrderDetail = () => {
                             {getShippingError(order, fulfillmentMode) ? (
                                 <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs font-semibold text-red-600">
                                     {getShippingError(order, fulfillmentMode)}
+                                    {/* Re-picking the same courier in the dropdown fires nothing, so a
+                                        failed booking needs its own way to try again. */}
+                                    {isCourierMode(fulfillmentMode) && !getTrackingIdentifier(order, fulfillmentMode) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleFulfillmentChoice(fulfillmentMode)}
+                                            disabled={effectiveAdminStatus === 'Cancelled' || effectiveAdminStatus === 'Delivered'}
+                                            className="mt-2 block rounded-lg bg-red-600 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-gray-300"
+                                        >
+                                            Retry {getShippingProviderLabel(fulfillmentMode)} booking
+                                        </button>
+                                    )}
                                 </div>
                             ) : null}
                         </div>
