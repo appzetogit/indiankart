@@ -8,10 +8,11 @@ import { verifyAdminActionCode } from '../utils/adminStepUp.js';
 // own account or our courier tokens and customer data to their own server,
 // so those fields are superadmin-only. Everything else needs one of the pages
 // that edits settings.
-const SECRET_FIELDS = ['razorpayKeySecret', 'razorpayWebhookSecret', 'delhiveryToken', 'ekartPassword', 'ekartApiKey'];
+const SECRET_FIELDS = ['razorpayKeySecret', 'razorpayWebhookSecret', 'delhiveryToken', 'ekartPassword', 'ekartApiKey', 'shadowfaxToken'];
 const CREDENTIAL_CONFIG_FIELDS = [
     'razorpayKeyId', 'deliveryApi', 'delhiveryClientName', 'ekartBaseUrl', 'ekartTrackingBaseUrl',
     'ekartClientId', 'ekartClientName', 'ekartUsername', 'ekartCreateShipmentPath', 'ekartTrackingPath', 'ekartCancelPath',
+    'shadowfaxEnvironment',
 ];
 const SETTINGS_PAGES = ['storeSettings', 'shippingCharges', 'codAdvancedPayment', 'categoryPageBuilder', 'subCategoryPageBuilder', 'apiCredentials', 'homepageFooter'];
 

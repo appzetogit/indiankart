@@ -4,7 +4,7 @@ import API from '../../../services/api';
 import { toast } from 'react-hot-toast';
 import { confirmToast } from '../../../utils/toastUtils.jsx';
 import InvoiceGenerator from '../../admin/components/orders/InvoiceGenerator';
-import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getShippingSyncedAt } from '../../../utils/shippingProvider';
+import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getShippingSyncedAt, isCourierMode as isCourierFulfillment } from '../../../utils/shippingProvider';
 import { useAuthStore } from '../store/authStore';
 
 const RETURN_WINDOW_DAYS = 7;
@@ -185,7 +185,7 @@ const OrderDetails = () => {
         text: ''
     });
     const fulfillmentMode = getFulfillmentMode(order);
-    const isCourierMode = fulfillmentMode === 'delhivery' || fulfillmentMode === 'ekart';
+    const isCourierMode = isCourierFulfillment(fulfillmentMode);
 
     useEffect(() => {
         fetchOrderDetails();
@@ -228,7 +228,7 @@ const OrderDetails = () => {
         return () => {
             cancelled = true;
         };
-    }, [fulfillmentMode, isCourierMode, order?.delhivery?.waybill, order?.ekart?.trackingNumber, orderId]);
+    }, [fulfillmentMode, isCourierMode, order?.delhivery?.waybill, order?.ekart?.trackingNumber, order?.shadowfax?.awbNumber, orderId]);
 
     useEffect(() => {
         const delivered = String(trackingData?.currentStatus || '').trim() === 'Delivered'

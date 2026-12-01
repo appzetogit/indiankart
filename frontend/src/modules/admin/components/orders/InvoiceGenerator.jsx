@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useReactToPrint } from "react-to-print";
 import JsBarcode from "jsbarcode";
 import QRCode from "qrcode";
-import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier } from "../../../../utils/shippingProvider";
+import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, isCourierMode as isCourierFulfillment } from "../../../../utils/shippingProvider";
 import { getOrderedItemDisplayName } from "../../../../utils/orderItemDisplay";
 import { getItemGstRate } from "../../../../utils/gst";
 
@@ -194,13 +194,13 @@ export const InvoiceDisplay = React.forwardRef(
 
     const format = (n) => toNumber(n).toFixed(2);
     const fulfillmentMode = getFulfillmentMode(order);
-    const isCourierMode = fulfillmentMode === "delhivery" || fulfillmentMode === "ekart";
+    const isCourierMode = isCourierFulfillment(fulfillmentMode);
     const trackingId = getTrackingIdentifier(order, fulfillmentMode);
     const providerLabel = getShippingProviderLabel(fulfillmentMode);
     const liveTrackingStatus = String(trackingData?.mappedCurrentStep || trackingData?.currentStatus || "").trim();
     const manualStatus = normalizeOrderStatus(order?.status || "");
     const effectiveShipmentStatus = liveTrackingStatus || manualStatus || "Pending";
-    const shipmentSyncedAt = order?.delhivery?.syncedAt || order?.ekart?.syncedAt || trackingData?.lastUpdatedAt || null;
+    const shipmentSyncedAt = order?.delhivery?.syncedAt || order?.ekart?.syncedAt || order?.shadowfax?.syncedAt || trackingData?.lastUpdatedAt || null;
     const labelOrderId = String(order.displayId || order.id || order._id || "").trim();
     const customerName = order.shippingAddress?.name || order.address?.name || order.user?.name || "Customer Name";
     const customerStreet = order.address?.line || order.shippingAddress?.address || order.shippingAddress?.street || "Address Not Available";

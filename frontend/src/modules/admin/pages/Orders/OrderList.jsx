@@ -185,8 +185,8 @@ const OrderList = () => {
             const fallback = String(source?.ekartPickupLocation || '').trim();
             return fallback ? [{ name: fallback }] : [];
         }
-        if (mode === 'delhivery') {
-            return (Array.isArray(source?.delhiveryWarehouses) ? source.delhiveryWarehouses : [])
+        if (mode === 'delhivery' || mode === 'shadowfax') {
+            return (Array.isArray(source?.[`${mode}Warehouses`]) ? source[`${mode}Warehouses`] : [])
                 .filter((warehouse) => String(warehouse?.name || '').trim());
         }
         return [];
@@ -334,8 +334,8 @@ const OrderList = () => {
 
         const eligibleOrders = localOrders.filter((order) => {
             const mode = String(order.fulfillment?.mode || '').trim().toLowerCase();
-            const hasTrackingId = Boolean(order.delhivery?.waybill || order.ekart?.trackingNumber);
-            return ['delhivery', 'ekart'].includes(mode)
+            const hasTrackingId = Boolean(order.delhivery?.waybill || order.ekart?.trackingNumber || order.shadowfax?.awbNumber);
+            return ['delhivery', 'ekart', 'shadowfax'].includes(mode)
                 && hasTrackingId
                 && !['Delivered', 'Cancelled'].includes(order.status);
         });
@@ -605,10 +605,10 @@ const OrderList = () => {
         setShowBulkFulfillmentModal(true);
 
         // Pre-select the default pickup address (the settings Pickup Location).
-        if (['ekart', 'delhivery'].includes(bulkFulfillmentMode)) {
+        if (['ekart', 'delhivery', 'shadowfax'].includes(bulkFulfillmentMode)) {
             const pickDefault = (source) => {
                 const names = getPickupOptions(bulkFulfillmentMode, source).map((warehouse) => warehouse.name);
-                const preferred = bulkFulfillmentMode === 'ekart' ? source?.ekartPickupLocation : source?.delhiveryPickupLocation;
+                const preferred = source?.[`${bulkFulfillmentMode}PickupLocation`];
                 setBulkPickupLocation(names.includes(preferred) ? preferred : (names[0] || ''));
             };
             pickDefault(settings);
@@ -832,6 +832,7 @@ const OrderList = () => {
                             <option value="manual">Manual Delivery</option>
                             <option value="ekart">Ekart</option>
                             <option value="delhivery">Delhivery</option>
+                            <option value="shadowfax">Shadowfax</option>
                         </select>
                         <button
                             type="button"

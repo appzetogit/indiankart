@@ -5,6 +5,11 @@ const buildTrackingUrl = (provider, trackingId) => {
     const safeProvider = String(provider || '').trim().toLowerCase();
     const safeTrackingId = String(trackingId || '').trim();
 
+    // Shadowfax's public tracker takes the AWB on the page itself.
+    if (safeProvider === 'shadowfax') {
+        return 'https://tracker.shadowfax.in/';
+    }
+
     if (safeProvider === 'ekart') {
         return safeTrackingId
             ? `https://ekartlogistics.com/shipmenttrack/${encodeURIComponent(safeTrackingId)}`
@@ -19,7 +24,7 @@ const buildTrackingUrl = (provider, trackingId) => {
 const ShippingRedirect = () => {
     const { provider, trackingId } = useParams();
     const safeProvider = String(provider || 'delhivery').trim().toLowerCase();
-    const providerLabel = safeProvider === 'ekart' ? 'Ekart' : 'Delhivery';
+    const providerLabel = safeProvider === 'ekart' ? 'Ekart' : safeProvider === 'shadowfax' ? 'Shadowfax' : 'Delhivery';
     const targetUrl = buildTrackingUrl(safeProvider, trackingId);
 
     React.useEffect(() => {

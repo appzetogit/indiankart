@@ -13,6 +13,7 @@ import Agent from '../models/Agent.js';
 import { refundCancelledRazorpayOrder, restoreOrderStock } from '../utils/orderCancellation.js';
 import { cancelDelhiveryShipment, createDelhiveryShipment, fetchDelhiveryTracking } from '../utils/delhiveryService.js';
 import { cancelEkartShipment, createEkartShipment, fetchEkartTracking } from '../utils/ekartService.js';
+import { cancelShadowfaxShipment, createShadowfaxShipment, fetchShadowfaxTracking } from '../utils/shadowfaxService.js';
 import {
     calculateOrderPrices,
     findMatchingSkuForVariant,
@@ -81,7 +82,13 @@ const ORDER_LIST_SELECT = [
     'ekart.pickupLocation',
     'ekart.syncedAt',
     'ekart.cancelledAt',
-    'ekart.lastError'
+    'ekart.lastError',
+    'shadowfax.awbNumber',
+    'shadowfax.providerOrderId',
+    'shadowfax.pickupLocation',
+    'shadowfax.syncedAt',
+    'shadowfax.cancelledAt',
+    'shadowfax.lastError'
 ].join(' ');
 const ORDER_SYNC_CONCURRENCY = 10;
 
@@ -274,7 +281,21 @@ const getFulfillmentMode = (order) => {
 
     if (order?.delhivery?.waybill) return 'delhivery';
     if (order?.ekart?.trackingNumber) return 'ekart';
+    if (order?.shadowfax?.awbNumber) return 'shadowfax';
     return explicitMode || 'unassigned';
+};
+
+// Couriers whose shipments are booked and tracked through an API.
+const COURIER_PROVIDERS = ['delhivery', 'ekart', 'shadowfax'];
+const COURIER_TRACKING_ID_LABELS = { delhivery: 'Delhivery waybill', ekart: 'Ekart tracking number', shadowfax: 'Shadowfax AWB' };
+
+// Records a successful tracking check so the sync's rate limit applies.
+const markProviderSynced = (order, provider) => {
+    if (COURIER_PROVIDERS.includes(provider) && order?.[provider]) {
+        order[provider].syncedAt = new Date();
+        return true;
+    }
+    return false;
 };
 
 const PROVIDER_SYNC_TRIGGER_STATUSES = new Set([
@@ -373,6 +394,7 @@ const ensureOrderInvoiceNumber = async (order) => {
 const getProviderTrackingIdentifier = (order, provider) => {
     if (provider === 'delhivery') return String(order?.delhivery?.waybill || '').trim();
     if (provider === 'ekart') return String(order?.ekart?.trackingNumber || '').trim();
+    if (provider === 'shadowfax') return String(order?.shadowfax?.awbNumber || '').trim();
     return '';
 };
 
@@ -384,6 +406,10 @@ const clearInactiveProviderErrors = (order, activeProvider) => {
     order.ekart = {
         ...order.ekart,
         lastError: activeProvider === 'ekart' ? String(order?.ekart?.lastError || '') : ''
+    };
+    order.shadowfax = {
+        ...order.shadowfax,
+        lastError: activeProvider === 'shadowfax' ? String(order?.shadowfax?.lastError || '') : ''
     };
 };
 
@@ -431,6 +457,26 @@ const createShipmentForProvider = async (order, provider, options = {}) => {
             ...order.delhivery,
             lastError: ''
         };
+        return;
+    }
+
+    if (provider === 'shadowfax') {
+        const shipment = await createShadowfaxShipment(order, {
+            pickupLocationName: options?.pickupLocationName || ''
+        });
+        order.shadowfax = {
+            ...order.shadowfax,
+            awbNumber: shipment.awbNumber,
+            providerOrderId: shipment.providerOrderId,
+            shipmentAttempts: shipment.shipmentAttempts,
+            pickupLocation: shipment.pickupLocation,
+            environment: shipment.environment,
+            syncedAt: new Date(),
+            requestPayload: shipment.requestPayload,
+            responsePayload: shipment.responsePayload,
+            lastError: ''
+        };
+        clearInactiveProviderErrors(order, 'shadowfax');
     }
 };
 
@@ -448,6 +494,15 @@ const setProviderCreationError = (order, provider, errorMessage) => {
         order.ekart = {
             ...order.ekart,
             trackingNumber: '',
+            lastError: errorMessage
+        };
+        return;
+    }
+
+    if (provider === 'shadowfax') {
+        order.shadowfax = {
+            ...order.shadowfax,
+            awbNumber: '',
             lastError: errorMessage
         };
     }
@@ -473,6 +528,17 @@ const cancelShipmentForProvider = async (order, provider) => {
             cancelResponsePayload: cancellation.responsePayload,
             lastError: ''
         };
+        return;
+    }
+
+    if (provider === 'shadowfax' && order?.shadowfax?.awbNumber) {
+        const cancellation = await cancelShadowfaxShipment(order);
+        order.shadowfax = {
+            ...order.shadowfax,
+            cancelledAt: new Date(),
+            cancelResponsePayload: cancellation.responsePayload,
+            lastError: ''
+        };
     }
 };
 
@@ -485,9 +551,9 @@ const setProviderCancellationError = (order, provider, errorMessage) => {
         return;
     }
 
-    if (provider === 'ekart') {
-        order.ekart = {
-            ...order.ekart,
+    if (provider === 'ekart' || provider === 'shadowfax') {
+        order[provider] = {
+            ...order[provider],
             lastError: errorMessage
         };
     }
@@ -853,6 +919,10 @@ const fetchTrackingForProvider = async (order, provider) => {
 
     if (provider === 'ekart') {
         return fetchEkartTracking(order);
+    }
+
+    if (provider === 'shadowfax') {
+        return fetchShadowfaxTracking(order);
     }
 
     throw new Error('Tracking is available only for courier-based fulfillment providers.');
@@ -1334,6 +1404,7 @@ export const refreshActiveOrderStatuses = async ({ limit = 40 } = {}) => {
         $or: [
             { 'delhivery.waybill': { $exists: true, $ne: '' }, $or: [{ 'delhivery.syncedAt': { $exists: false } }, { 'delhivery.syncedAt': { $lt: staleBefore } }] },
             { 'ekart.trackingNumber': { $exists: true, $ne: '' }, $or: [{ 'ekart.syncedAt': { $exists: false } }, { 'ekart.syncedAt': { $lt: staleBefore } }] },
+            { 'shadowfax.awbNumber': { $exists: true, $ne: '' }, $or: [{ 'shadowfax.syncedAt': { $exists: false } }, { 'shadowfax.syncedAt': { $lt: staleBefore } }] },
             { isPaid: false, paymentMethod: { $nin: ['COD', 'cod'] }, 'paymentResult.razorpay_payment_id': { $exists: true, $ne: '' } },
         ],
     }).sort({ updatedAt: 1 }).limit(limit);
@@ -1438,7 +1509,7 @@ const syncOrderFulfillmentStatus = async (order) => {
     }
 
     const provider = getFulfillmentMode(order);
-    if (!['delhivery', 'ekart'].includes(provider)) {
+    if (!COURIER_PROVIDERS.includes(provider)) {
         return order;
     }
 
@@ -1448,7 +1519,7 @@ const syncOrderFulfillmentStatus = async (order) => {
     }
 
     // Rate-limit sync to avoid overloading courier APIs (e.g. max once per 5 minutes)
-    const lastSyncedAt = provider === 'ekart' ? order.ekart?.syncedAt : order.delhivery?.syncedAt;
+    const lastSyncedAt = order?.[provider]?.syncedAt;
     if (lastSyncedAt && (Date.now() - new Date(lastSyncedAt).getTime() < 5 * 60 * 1000)) {
         return order;
     }
@@ -1459,13 +1530,7 @@ const syncOrderFulfillmentStatus = async (order) => {
             let statusChanged = applyCourierTracking(order, tracking);
 
             // Always update syncedAt on successful tracking check to enforce rate limit
-            if (provider === 'ekart' && order.ekart) {
-                order.ekart.syncedAt = new Date();
-                statusChanged = true;
-            } else if (provider === 'delhivery' && order.delhivery) {
-                order.delhivery.syncedAt = new Date();
-                statusChanged = true;
-            }
+            if (markProviderSynced(order, provider)) statusChanged = true;
 
             if (statusChanged) {
                 await order.save();
@@ -1599,13 +1664,13 @@ export const getOrderShippingTracking = async (req, res) => {
         }
 
         const provider = getFulfillmentMode(order);
-        if (!['delhivery', 'ekart'].includes(provider)) {
-            return res.status(400).json({ message: 'Tracking is available only after assigning Delhivery or Ekart.' });
+        if (!COURIER_PROVIDERS.includes(provider)) {
+            return res.status(400).json({ message: 'Tracking is available only after assigning a courier (Delhivery, Ekart or Shadowfax).' });
         }
 
         const trackingIdentifier = getProviderTrackingIdentifier(order, provider);
         if (!trackingIdentifier) {
-            return res.status(400).json({ message: `${provider === 'delhivery' ? 'Delhivery waybill' : 'Ekart tracking number'} has not been created for this order yet.` });
+            return res.status(400).json({ message: `${COURIER_TRACKING_ID_LABELS[provider]} has not been created for this order yet.` });
         }
 
         const tracking = await fetchTrackingForProvider(order, provider);
@@ -1615,13 +1680,7 @@ export const getOrderShippingTracking = async (req, res) => {
             let statusChanged = applyCourierTracking(order, tracking);
 
             // Always update syncedAt when we query tracking explicitly
-            if (provider === 'ekart' && order.ekart) {
-                order.ekart.syncedAt = new Date();
-                statusChanged = true;
-            } else if (provider === 'delhivery' && order.delhivery) {
-                order.delhivery.syncedAt = new Date();
-                statusChanged = true;
-            }
+            if (markProviderSynced(order, provider)) statusChanged = true;
 
             if (statusChanged) {
                 await order.save();
@@ -1642,6 +1701,49 @@ export const getOrderShippingTracking = async (req, res) => {
     }
 };
 
+// @desc    Shadowfax status webhook (set in shadowfax360.in > Settings > Integrations > Webhooks)
+// @route   POST /api/orders/shadowfax-webhook
+// @access  Public
+// Shadowfax does not publish how its webhooks are signed, so the payload's
+// status is never trusted: the call only says "this AWB changed", and the
+// status is re-read from the Shadowfax API with our own token. A forged call
+// can at most trigger one extra tracking check, and those are rate-limited.
+const SHADOWFAX_WEBHOOK_MIN_INTERVAL_MS = 30 * 1000;
+const findAwbInPayload = (body) => {
+    if (!body || typeof body !== 'object') return '';
+    const candidates = [
+        body.awb_number, body.awb, body.awbNumber, body.request_id,
+        body.data?.awb_number, body.data?.awb, body.order_details?.awb_number
+    ];
+    const found = candidates.map((value) => String(value || '').trim()).find(Boolean) || '';
+    return /^[A-Za-z0-9-]{4,40}$/.test(found) ? found : '';
+};
+
+export const handleShadowfaxWebhook = async (req, res) => {
+    const awbNumber = findAwbInPayload(req.body);
+    // Always 200 so Shadowfax does not keep retrying events we can't use.
+    if (!awbNumber) return res.status(200).json({ received: true, matched: false });
+
+    try {
+        const order = await Order.findOne({ 'shadowfax.awbNumber': awbNumber });
+        if (!order) return res.status(200).json({ received: true, matched: false });
+
+        const lastSyncedAt = order.shadowfax?.syncedAt ? new Date(order.shadowfax.syncedAt).getTime() : 0;
+        if (Date.now() - lastSyncedAt < SHADOWFAX_WEBHOOK_MIN_INTERVAL_MS) {
+            return res.status(200).json({ received: true, matched: true, skipped: 'recently synced' });
+        }
+
+        const tracking = await fetchShadowfaxTracking(order);
+        if (tracking?.mappedCurrentStep) applyCourierTracking(order, tracking);
+        markProviderSynced(order, 'shadowfax');
+        await order.save();
+        return res.status(200).json({ received: true, matched: true });
+    } catch (error) {
+        console.error(`[shadowfax-webhook] ${awbNumber}:`, error.message);
+        return res.status(200).json({ received: true, matched: true, error: 'sync failed' });
+    }
+};
+
 // @desc    Assign order fulfillment mode
 // @route   PUT /api/orders/:id/fulfillment
 // @access  Private/Admin
@@ -1655,7 +1757,7 @@ export const assignOrderFulfillment = async (req, res) => {
             return res.status(404).json({ message: 'Order not found' });
         }
 
-        if (!['manual', 'delhivery', 'ekart'].includes(requestedMode)) {
+        if (!['manual', ...COURIER_PROVIDERS].includes(requestedMode)) {
             return res.status(400).json({ message: 'Invalid fulfillment mode' });
         }
 
@@ -1695,7 +1797,35 @@ export const assignOrderFulfillment = async (req, res) => {
                 }
             }
         }
-        const alreadyShipped = ['delhivery', 'ekart'].includes(requestedMode)
+        // Same for Shadowfax: a cancelled AWB is kept in history and re-booked.
+        if (requestedMode === 'shadowfax' && getProviderTrackingIdentifier(order, 'shadowfax')) {
+            let cancelledAtCourier = Boolean(order.shadowfax?.cancelledAt)
+                || Boolean(order.courierCancellation?.reportedAt && order.courierCancellation?.provider === 'shadowfax');
+            if (!cancelledAtCourier) {
+                try {
+                    const tracking = await fetchShadowfaxTracking(order);
+                    cancelledAtCourier = tracking?.mappedCurrentStep === 'Cancelled';
+                } catch (error) {
+                    // Can't confirm a cancellation: keep the existing shipment.
+                }
+            }
+            if (cancelledAtCourier) {
+                const previous = Array.isArray(order.shadowfax?.previousAwbNumbers) ? order.shadowfax.previousAwbNumbers : [];
+                order.shadowfax = {
+                    ...order.shadowfax,
+                    previousAwbNumbers: [...previous, order.shadowfax.awbNumber],
+                    shipmentAttempts: Math.max(Number(order.shadowfax?.shipmentAttempts) || 0, previous.length + 1),
+                    awbNumber: '',
+                    cancelledAt: undefined,
+                    cancelResponsePayload: null,
+                    lastError: ''
+                };
+                if (order.courierCancellation?.provider === 'shadowfax') {
+                    order.courierCancellation = undefined;
+                }
+            }
+        }
+        const alreadyShipped = COURIER_PROVIDERS.includes(requestedMode)
             ? Boolean(getProviderTrackingIdentifier(order, requestedMode))
             : true;
         if (currentMode === requestedMode && alreadyShipped) {
@@ -1710,13 +1840,13 @@ export const assignOrderFulfillment = async (req, res) => {
             assignedBy: req.user?._id || null
         };
 
-        if (['delhivery', 'ekart'].includes(requestedMode)) {
+        if (COURIER_PROVIDERS.includes(requestedMode)) {
             if (!getProviderTrackingIdentifier(order, requestedMode)) {
                 // With several pickup addresses saved, the admin must choose one;
                 // never fall back to the default without asking (an old or
                 // half-loaded admin page could send no choice).
                 if (!requestedPickupLocation) {
-                    const field = requestedMode === 'ekart' ? 'ekartWarehouses' : 'delhiveryWarehouses';
+                    const field = `${requestedMode}Warehouses`;
                     const pickupSettings = await Setting.findOne().select(field).lean();
                     const savedCount = (pickupSettings?.[field] || []).filter((entry) => String(entry?.name || '').trim()).length;
                     if (savedCount > 1) {
@@ -1880,7 +2010,7 @@ const asCsvText = (value) => {
 const formatOrderExportRows = (order) => {
     const items = Array.isArray(order?.orderItems) ? order.orderItems : [];
     const fulfillmentMode = getFulfillmentMode(order);
-    const trackingNumber = order?.delhivery?.waybill || order?.ekart?.trackingNumber || '';
+    const trackingNumber = order?.delhivery?.waybill || order?.ekart?.trackingNumber || order?.shadowfax?.awbNumber || '';
     const isPaid = Boolean(order?.isPaid) || order?.paymentResult?.status === 'paid' || Boolean(order?.paidAt);
     const retailerDetails = order?.shippingAddress?.retailerDetails || order?.retailerDetails || {};
     const isRetailer = Boolean(retailerDetails?.isRetailer);
@@ -2124,7 +2254,7 @@ const applyOrderStatusUpdate = async (order, status, serialNumbers) => {
             throw error;
         }
 
-        if (['delhivery', 'ekart'].includes(resolvedFulfillmentMode) && getProviderTrackingIdentifier(order, resolvedFulfillmentMode)) {
+        if (COURIER_PROVIDERS.includes(resolvedFulfillmentMode) && getProviderTrackingIdentifier(order, resolvedFulfillmentMode)) {
             try {
                 await cancelShipmentForProvider(order, resolvedFulfillmentMode);
             } catch (error) {
@@ -2163,7 +2293,7 @@ const applyOrderStatusUpdate = async (order, status, serialNumbers) => {
     }
 
     const shouldCreateProviderShipment =
-        ['delhivery', 'ekart'].includes(resolvedFulfillmentMode) &&
+        COURIER_PROVIDERS.includes(resolvedFulfillmentMode) &&
         PROVIDER_SYNC_TRIGGER_STATUSES.has(nextStatus) &&
         !getProviderTrackingIdentifier(order, resolvedFulfillmentMode);
 

@@ -73,6 +73,27 @@ const settingSchema = mongoose.Schema({
     ekartCreateShipmentPath: { type: String, default: '/api/v1/package/create' },
     ekartTrackingPath: { type: String, default: '/api/v1/track/{id}' },
     ekartCancelPath: { type: String, default: '/api/v1/package/cancel' },
+    // Shadowfax (SFX 360). The token comes from shadowfax360.in > Settings >
+    // Integrations; staging and production tokens differ.
+    shadowfaxEnvironment: { type: String, enum: ['staging', 'production'], default: 'staging' },
+    shadowfaxToken: { type: String, default: '', select: false },
+    shadowfaxPickupLocation: { type: String, default: '' },
+    // Shadowfax needs the full pickup address on every order, so each entry
+    // must have address, city, pin and phone.
+    shadowfaxWarehouses: {
+        type: [
+            {
+                _id: false,
+                name: { type: String, default: '' },
+                address: { type: String, default: '' },
+                city: { type: String, default: '' },
+                state: { type: String, default: '' },
+                pin: { type: String, default: '' },
+                phone: { type: String, default: '' },
+            },
+        ],
+        default: [],
+    },
     categoryPageCatalog: { type: [mongoose.Schema.Types.Mixed], default: [] },
     subCategoryPageCatalog: { type: [mongoose.Schema.Types.Mixed], default: [] },
     codAdvancedPaymentEnabled: { type: Boolean, default: false },

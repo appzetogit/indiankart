@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import API from '../../../services/api';
 import { confirmToast } from '../../../utils/toastUtils.jsx';
-import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getTrackingIdentifierLabel } from '../../../utils/shippingProvider';
+import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getTrackingIdentifierLabel, getShippingSyncedAt, isCourierMode as isCourierFulfillment } from '../../../utils/shippingProvider';
 
 const normalizeOrderStatus = (status = '') => {
     const value = String(status || '').trim();
@@ -62,9 +62,7 @@ const TrackOrder = () => {
     const [trackingLoading, setTrackingLoading] = React.useState(false);
     const [trackingError, setTrackingError] = React.useState('');
     const fulfillmentMode = getFulfillmentMode(order);
-    const isDelhiveryMode = fulfillmentMode === 'delhivery';
-    const isEkartMode = fulfillmentMode === 'ekart';
-    const isCourierMode = isDelhiveryMode || isEkartMode;
+    const isCourierMode = isCourierFulfillment(fulfillmentMode);
 
     const fetchOrder = async () => {
         try {
@@ -122,7 +120,7 @@ const TrackOrder = () => {
         return () => {
             cancelled = true;
         };
-    }, [fulfillmentMode, isCourierMode, order?.delhivery?.waybill, order?.ekart?.trackingNumber, orderId]);
+    }, [fulfillmentMode, isCourierMode, order?.delhivery?.waybill, order?.ekart?.trackingNumber, order?.shadowfax?.awbNumber, orderId]);
 
     const targetItem = (() => {
         if (!productId || !Array.isArray(order?.orderItems)) {
@@ -183,7 +181,7 @@ const TrackOrder = () => {
         }
 
         if (stepStatus === 'Pending') return formatTrackingDate(order?.createdAt || order?.date);
-        if (stepStatus === 'Confirmed') return formatTrackingDate(isCourierMode ? (order?.delhivery?.syncedAt || order?.ekart?.syncedAt) : (normalizedCurrentStatus !== 'Pending' ? order?.updatedAt : null));
+        if (stepStatus === 'Confirmed') return formatTrackingDate(isCourierMode ? getShippingSyncedAt(order, fulfillmentMode) : (normalizedCurrentStatus !== 'Pending' ? order?.updatedAt : null));
         if (isCourierMode && trackingData?.stepTimes?.[stepStatus]) {
             return formatTrackingDate(trackingData.stepTimes[stepStatus]);
         }

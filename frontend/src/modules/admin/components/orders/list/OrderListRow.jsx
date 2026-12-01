@@ -33,8 +33,8 @@ const OrderListRow = ({
 }) => {
     const isSyncingLiveStatus = syncingOrderIds?.has(order.id);
     const fulfillmentMode = String(order.fulfillment?.mode || 'unassigned').trim().toLowerCase();
-    const trackingId = order.delhivery?.waybill || order.ekart?.trackingNumber || '';
-    const isCourierDelivered = ['ekart', 'delhivery'].includes(fulfillmentMode)
+    const trackingId = order.delhivery?.waybill || order.ekart?.trackingNumber || order.shadowfax?.awbNumber || '';
+    const isCourierDelivered = ['ekart', 'delhivery', 'shadowfax'].includes(fulfillmentMode)
         && order.status === 'Delivered'
         && Boolean(order.deliveredAt);
     const deliveredAtLabel = formatDeliveredAt(order.deliveredAt);
@@ -163,7 +163,9 @@ const OrderListRow = ({
                                 ? 'bg-indigo-50 text-indigo-700 border-indigo-100'
                                 : fulfillmentMode === 'delhivery'
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                                    : 'bg-gray-50 text-gray-500 border-gray-150'
+                                    : fulfillmentMode === 'shadowfax'
+                                        ? 'bg-sky-50 text-sky-700 border-sky-100'
+                                        : 'bg-gray-50 text-gray-500 border-gray-150'
                     }`}>
                         {fulfillmentMode || 'unassigned'}
                     </span>

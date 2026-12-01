@@ -133,7 +133,7 @@ const orderSchema = mongoose.Schema({
     fulfillment: {
         mode: {
             type: String,
-            enum: ['unassigned', 'manual', 'delhivery', 'ekart'],
+            enum: ['unassigned', 'manual', 'delhivery', 'ekart', 'shadowfax'],
             default: 'unassigned'
         },
         assignedAt: { type: Date },
@@ -167,6 +167,22 @@ const orderSchema = mongoose.Schema({
         // Tracking numbers of earlier, cancelled shipments of this order.
         previousTrackingNumbers: { type: [String], default: [] },
         pickupLocation: { type: String, default: '' },
+        syncedAt: { type: Date },
+        cancelledAt: { type: Date },
+        requestPayload: { type: mongoose.Schema.Types.Mixed, default: null },
+        responsePayload: { type: mongoose.Schema.Types.Mixed, default: null },
+        cancelResponsePayload: { type: mongoose.Schema.Types.Mixed, default: null },
+        lastError: { type: String, default: '' }
+    },
+    shadowfax: {
+        awbNumber: { type: String, default: '' },
+        // client_order_id sent to Shadowfax; "-R<n>" on re-bookings.
+        providerOrderId: { type: String, default: '' },
+        shipmentAttempts: { type: Number, default: 0 },
+        previousAwbNumbers: { type: [String], default: [] },
+        pickupLocation: { type: String, default: '' },
+        // 'staging' or 'production' - a staging AWB can't be tracked with a production token.
+        environment: { type: String, default: '' },
         syncedAt: { type: Date },
         cancelledAt: { type: Date },
         requestPayload: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -234,6 +250,8 @@ orderSchema.index({ 'shippingAddress.email': 1, createdAt: -1 });
 orderSchema.index({ 'shippingAddress.phone': 1, createdAt: -1 });
 orderSchema.index({ 'referral.agent': 1, createdAt: -1 });
 orderSchema.index({ 'referral.code': 1, createdAt: -1 });
+// Shadowfax webhooks look orders up by AWB.
+orderSchema.index({ 'shadowfax.awbNumber': 1 }, { partialFilterExpression: { 'shadowfax.awbNumber': { $gt: '' } } });
 
 const Order = mongoose.model('Order', orderSchema);
 

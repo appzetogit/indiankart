@@ -423,6 +423,10 @@ const updateSettings = async (req, res) => {
             ekartCreateShipmentPath,
             ekartTrackingPath,
             ekartCancelPath,
+            shadowfaxEnvironment,
+            shadowfaxToken,
+            shadowfaxPickupLocation,
+            shadowfaxWarehouses,
             shippingCharge,
             freeShippingThreshold,
             minShippingOrderAmount,
@@ -568,6 +572,23 @@ const updateSettings = async (req, res) => {
             if (ekartCancelPath !== undefined) {
                 settings.ekartCancelPath = String(ekartCancelPath || '').trim();
             }
+            if (shadowfaxEnvironment !== undefined && ['staging', 'production'].includes(String(shadowfaxEnvironment).trim())) {
+                settings.shadowfaxEnvironment = String(shadowfaxEnvironment).trim();
+            }
+            if (typeof shadowfaxToken === 'string' && shadowfaxToken.trim()) {
+                settings.shadowfaxToken = shadowfaxToken.trim();
+            }
+            if (shadowfaxPickupLocation !== undefined) {
+                settings.shadowfaxPickupLocation = String(shadowfaxPickupLocation || '').trim();
+            }
+            if (shadowfaxWarehouses !== undefined) {
+                const parsedWarehouses = typeof shadowfaxWarehouses === 'string'
+                    ? JSON.parse(shadowfaxWarehouses)
+                    : shadowfaxWarehouses;
+                if (Array.isArray(parsedWarehouses)) {
+                    settings.shadowfaxWarehouses = sanitizeWarehouses(parsedWarehouses);
+                }
+            }
             if (shippingCharge !== undefined) {
                 const parsed = Number(shippingCharge);
                 if (Number.isFinite(parsed) && parsed >= 0) settings.shippingCharge = parsed;
@@ -652,6 +673,14 @@ const updateSettings = async (req, res) => {
                 ekartCreateShipmentPath: typeof ekartCreateShipmentPath === 'string' ? ekartCreateShipmentPath.trim() : '/api/v1/package/create',
                 ekartTrackingPath: typeof ekartTrackingPath === 'string' ? ekartTrackingPath.trim() : '/api/v1/track/{id}',
                 ekartCancelPath: typeof ekartCancelPath === 'string' ? ekartCancelPath.trim() : '/api/v1/package/cancel',
+                shadowfaxEnvironment: shadowfaxEnvironment === 'production' ? 'production' : 'staging',
+                shadowfaxToken: (typeof shadowfaxToken === 'string' ? shadowfaxToken.trim() : '') || '',
+                shadowfaxPickupLocation: typeof shadowfaxPickupLocation === 'string' ? shadowfaxPickupLocation.trim() : '',
+                shadowfaxWarehouses: sanitizeWarehouses(
+                    typeof shadowfaxWarehouses === 'string'
+                        ? (JSON.parse(shadowfaxWarehouses) || [])
+                        : shadowfaxWarehouses
+                ),
                 shippingCharge: Number.isFinite(Number(shippingCharge)) ? Number(shippingCharge) : 40,
                 freeShippingThreshold: Number.isFinite(Number(freeShippingThreshold)) ? Number(freeShippingThreshold) : 500,
                 minShippingOrderAmount: Number.isFinite(Number(minShippingOrderAmount)) ? Number(minShippingOrderAmount) : 0,

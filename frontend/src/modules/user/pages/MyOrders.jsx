@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../../../services/api';
 import Pagination from '../../../components/Pagination';
-import { getFulfillmentMode } from '../../../utils/shippingProvider';
+import { getFulfillmentMode, getTrackingIdentifier, isCourierMode } from '../../../utils/shippingProvider';
 
 const MyOrders = () => {
     const navigate = useNavigate();
@@ -32,10 +32,8 @@ const MyOrders = () => {
             // Fetch live statuses asynchronously in the background so it doesn't block rendering of orders.
             const trackingPromises = ordersList.map(async (order) => {
                 const fulfillmentMode = getFulfillmentMode(order);
-                const trackingIdentifier = fulfillmentMode === 'delhivery'
-                    ? order?.delhivery?.waybill
-                    : order?.ekart?.trackingNumber;
-                if (!['delhivery', 'ekart'].includes(fulfillmentMode) || !trackingIdentifier) {
+                const trackingIdentifier = getTrackingIdentifier(order, fulfillmentMode);
+                if (!isCourierMode(fulfillmentMode) || !trackingIdentifier) {
                     return [String(order?._id || ''), ''];
                 }
 

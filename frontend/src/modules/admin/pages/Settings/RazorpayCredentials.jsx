@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import useSettingsStore from '../../store/settingsStore';
+import API from '../../../../services/api';
 
 const DEFAULT_FORM = {
     razorpayKeyId: '',
@@ -20,7 +21,10 @@ const DEFAULT_FORM = {
     ekartApiKey: '',
     ekartCreateShipmentPath: '/api/v1/package/create',
     ekartTrackingPath: '/api/v1/track/{id}',
-    ekartCancelPath: '/api/v1/package/cancel'
+    ekartCancelPath: '/api/v1/package/cancel',
+    shadowfaxEnvironment: 'staging',
+    shadowfaxToken: '',
+    shadowfaxPickupLocation: ''
 };
 
 const SECTION_STYLES = {
@@ -44,6 +48,13 @@ const SECTION_STYLES = {
         border: 'border-emerald-200',
         focus: 'focus:ring-emerald-500/20 focus:border-emerald-500',
         soft: 'bg-emerald-50'
+    },
+    shadowfax: {
+        accent: 'from-amber-600 via-amber-500 to-yellow-400',
+        pill: 'bg-amber-100 text-amber-800',
+        border: 'border-amber-200',
+        focus: 'focus:ring-amber-500/20 focus:border-amber-500',
+        soft: 'bg-amber-50'
     }
 };
 
@@ -109,6 +120,12 @@ const toEkartWarehouses = (list) => (Array.isArray(list) ? list : []).map((wareh
     gst: warehouse?.gst || ''
 }));
 
+const EMPTY_SHADOWFAX_WAREHOUSE = { name: '', address: '', city: '', state: '', pin: '', phone: '' };
+const toShadowfaxWarehouses = (list) => (Array.isArray(list) ? list : []).map((warehouse) => (
+    Object.fromEntries(Object.keys(EMPTY_SHADOWFAX_WAREHOUSE).map((key) => [key, warehouse?.[key] || '']))
+));
+const SHADOWFAX_WEBHOOK_URL = `${String(API.defaults.baseURL || '').replace(/\/+$/, '')}/orders/shadowfax-webhook`;
+
 const RazorpayCredentials = () => {
     const [saving, setSaving] = useState(false);
     const [activeSection, setActiveSection] = useState('razorpay');
@@ -118,6 +135,8 @@ const RazorpayCredentials = () => {
     const [warehouses, setWarehouses] = useState([]);
     // Ekart pickup addresses, offered every time an order is shipped with Ekart.
     const [ekartWarehouses, setEkartWarehouses] = useState([]);
+    // Shadowfax needs the full pickup address on every order.
+    const [shadowfaxWarehouses, setShadowfaxWarehouses] = useState([]);
     const [codePrompt, setCodePrompt] = useState(null); // { mode: 'code' | 'setup', error }
     const [actionCode, setActionCode] = useState('');
     const settings = useSettingsStore((state) => state.settings);
@@ -152,7 +171,10 @@ const RazorpayCredentials = () => {
             ekartApiKey: '',
             ekartCreateShipmentPath: settings?.ekartCreateShipmentPath || '/api/v1/package/create',
             ekartTrackingPath: settings?.ekartTrackingPath || '/api/v1/track/{id}',
-            ekartCancelPath: settings?.ekartCancelPath || '/api/v1/package/cancel'
+            ekartCancelPath: settings?.ekartCancelPath || '/api/v1/package/cancel',
+            shadowfaxEnvironment: settings?.shadowfaxEnvironment === 'production' ? 'production' : 'staging',
+            shadowfaxToken: '',
+            shadowfaxPickupLocation: settings?.shadowfaxPickupLocation || ''
         });
         setWarehouses(
             Array.isArray(settings?.delhiveryWarehouses)
@@ -167,6 +189,7 @@ const RazorpayCredentials = () => {
                 : []
         );
         setEkartWarehouses(toEkartWarehouses(settings?.ekartWarehouses));
+        setShadowfaxWarehouses(toShadowfaxWarehouses(settings?.shadowfaxWarehouses));
     }, [settings]);
 
     const handleChange = (e) => {
@@ -258,6 +281,16 @@ const RazorpayCredentials = () => {
             data.append('ekartCreateShipmentPath', form.ekartCreateShipmentPath.trim());
             data.append('ekartTrackingPath', form.ekartTrackingPath.trim());
             data.append('ekartCancelPath', form.ekartCancelPath.trim());
+            data.append('shadowfaxEnvironment', form.shadowfaxEnvironment);
+            data.append('shadowfaxToken', form.shadowfaxToken.trim());
+            data.append('shadowfaxPickupLocation', form.shadowfaxPickupLocation.trim());
+            data.append('shadowfaxWarehouses', JSON.stringify(
+                shadowfaxWarehouses
+                    .map((warehouse) => Object.fromEntries(
+                        Object.keys(EMPTY_SHADOWFAX_WAREHOUSE).map((key) => [key, String(warehouse[key] || '').trim()])
+                    ))
+                    .filter((warehouse) => warehouse.name)
+            ));
 
             const res = await updateSettings(data, {
                 headers: {
@@ -285,7 +318,10 @@ const RazorpayCredentials = () => {
                 ekartApiKey: '',
                 ekartCreateShipmentPath: res?.ekartCreateShipmentPath || '/api/v1/package/create',
                 ekartTrackingPath: res?.ekartTrackingPath || '/api/v1/track/{id}',
-                ekartCancelPath: res?.ekartCancelPath || '/api/v1/package/cancel'
+                ekartCancelPath: res?.ekartCancelPath || '/api/v1/package/cancel',
+                shadowfaxEnvironment: res?.shadowfaxEnvironment === 'production' ? 'production' : 'staging',
+                shadowfaxToken: '',
+                shadowfaxPickupLocation: res?.shadowfaxPickupLocation || ''
             });
             if (Array.isArray(res?.delhiveryWarehouses)) {
                 setWarehouses(res.delhiveryWarehouses.map((warehouse) => ({
@@ -299,6 +335,9 @@ const RazorpayCredentials = () => {
             }
             if (Array.isArray(res?.ekartWarehouses)) {
                 setEkartWarehouses(toEkartWarehouses(res.ekartWarehouses));
+            }
+            if (Array.isArray(res?.shadowfaxWarehouses)) {
+                setShadowfaxWarehouses(toShadowfaxWarehouses(res.shadowfaxWarehouses));
             }
             toast.success('API credentials updated');
         } catch (error) {
@@ -338,6 +377,12 @@ const RazorpayCredentials = () => {
             title: 'Ekart',
             subtitle: 'Courier API',
             blurb: 'Separate Ekart account endpoints and auth settings.'
+        },
+        {
+            id: 'shadowfax',
+            title: 'Shadowfax',
+            subtitle: 'Courier API',
+            blurb: 'SFX 360 token, pickup addresses and status webhook.'
         }
     ]), []);
 
@@ -358,7 +403,7 @@ const RazorpayCredentials = () => {
                                 API Credentials
                             </h1>
                             <p className="mt-3 max-w-2xl text-sm font-medium leading-relaxed text-slate-600 md:text-base">
-                                Keep each provider in its own lane. Payment keys, Delhivery config, and Ekart config are now split into separate, cleaner sections.
+                                Keep each provider in its own lane. Payment keys and each courier (Delhivery, Ekart, Shadowfax) have their own section.
                             </p>
                         </div>
 
@@ -375,7 +420,7 @@ const RazorpayCredentials = () => {
                         </div>
                     </div>
 
-                    <div className="mt-8 grid gap-4 md:grid-cols-3">
+                    <div className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         {sectionStats.map((section) => {
                             const styles = SECTION_STYLES[section.id];
                             const isActive = activeSection === section.id;
@@ -721,6 +766,149 @@ const RazorpayCredentials = () => {
                                                             value={warehouse[field]}
                                                             onChange={(e) => updateEkartWarehouse(index, field, e.target.value)}
                                                             className="w-full rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm outline-none transition-all focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                                                        />
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </SectionCard>
+
+                    <SectionCard
+                        id="shadowfax"
+                        eyebrow="Courier API"
+                        title="Shadowfax Settings"
+                        description="Book, track and cancel Shadowfax shipments with your SFX 360 API token."
+                        activeSection={activeSection}
+                        setActiveSection={setActiveSection}
+                    >
+                        <div className="grid gap-6 md:grid-cols-2">
+                            <label className="block">
+                                <span className="mb-2 block text-[11px] font-black uppercase tracking-[0.18em] text-gray-600">
+                                    Environment
+                                </span>
+                                <select
+                                    name="shadowfaxEnvironment"
+                                    value={form.shadowfaxEnvironment}
+                                    onChange={handleChange}
+                                    className="w-full rounded-2xl border border-amber-200 bg-white px-4 py-3.5 text-sm font-medium text-gray-900 outline-none transition-all focus:border-amber-500 focus:ring-amber-500/20"
+                                >
+                                    <option value="staging">Staging (test bookings)</option>
+                                    <option value="production">Production (real pickups)</option>
+                                </select>
+                                <span className="mt-2 block text-xs leading-relaxed text-gray-500">
+                                    Staging and production have different tokens. Switching here also needs the matching token below.
+                                </span>
+                            </label>
+                            <InputField
+                                section="shadowfax"
+                                label={`${form.shadowfaxEnvironment === 'production' ? 'Production' : 'Testing'} API Token`}
+                                name="shadowfaxToken"
+                                type="password"
+                                autoComplete="new-password"
+                                value={form.shadowfaxToken}
+                                onChange={handleChange}
+                                placeholder="Leave blank to keep the saved token"
+                                hint="shadowfax360.in > Settings > Integrations > Authentication tokens."
+                            />
+                            <InputField
+                                section="shadowfax"
+                                label="Default Pickup Address"
+                                name="shadowfaxPickupLocation"
+                                value={form.shadowfaxPickupLocation}
+                                onChange={handleChange}
+                                placeholder="Name of one address below"
+                                hint="Pre-selected when an order is shipped with Shadowfax."
+                            />
+                            <div className="block">
+                                <span className="mb-2 block text-[11px] font-black uppercase tracking-[0.18em] text-gray-600">
+                                    Webhook URL
+                                </span>
+                                <div className="flex gap-2">
+                                    <input
+                                        readOnly
+                                        value={SHADOWFAX_WEBHOOK_URL}
+                                        className="min-w-0 flex-1 rounded-2xl border border-amber-200 bg-amber-50/50 px-4 py-3.5 text-xs font-medium text-gray-700 outline-none"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            navigator.clipboard?.writeText(SHADOWFAX_WEBHOOK_URL)
+                                                .then(() => toast.success('Webhook URL copied'))
+                                                .catch(() => toast.error('Copy failed'));
+                                        }}
+                                        className="shrink-0 rounded-2xl bg-amber-500 px-4 text-xs font-black uppercase tracking-widest text-white hover:bg-amber-600"
+                                    >
+                                        Copy
+                                    </button>
+                                </div>
+                                <span className="mt-2 block text-xs leading-relaxed text-gray-500">
+                                    Add this under shadowfax360.in &gt; Settings &gt; Integrations &gt; Webhooks for instant status updates. Without it, statuses still refresh every few minutes.
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="mt-8 border-t border-amber-100 pt-6">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h4 className="text-sm font-black text-gray-900">Pickup Addresses</h4>
+                                    <p className="mt-1 max-w-xl text-xs font-medium text-gray-500">
+                                        Shadowfax picks up from the full address sent with each order, so fill in every field.
+                                        Returned parcels (RTO) come back to the same address.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setShadowfaxWarehouses((prev) => [...prev, { ...EMPTY_SHADOWFAX_WAREHOUSE }])}
+                                    className="shrink-0 rounded-xl bg-amber-500 px-4 py-2 text-xs font-black uppercase tracking-widest text-white transition-all hover:bg-amber-600"
+                                >
+                                    Add address
+                                </button>
+                            </div>
+
+                            {shadowfaxWarehouses.length === 0 ? (
+                                <p className="mt-4 rounded-2xl border border-dashed border-amber-200 bg-amber-50/50 p-4 text-xs font-semibold text-gray-500">
+                                    No pickup addresses saved. Add at least one before shipping with Shadowfax.
+                                </p>
+                            ) : (
+                                <div className="mt-4 space-y-4">
+                                    {shadowfaxWarehouses.map((warehouse, index) => (
+                                        <div key={index} className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4">
+                                            <div className="mb-3 flex items-center justify-between">
+                                                <span className="text-[10px] font-black uppercase tracking-widest text-amber-700">
+                                                    Address {index + 1}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShadowfaxWarehouses((prev) => prev.filter((_, i) => i !== index))}
+                                                    className="rounded-lg px-3 py-1 text-[10px] font-black uppercase tracking-widest text-red-600 transition-all hover:bg-red-50"
+                                                >
+                                                    Remove
+                                                </button>
+                                            </div>
+                                            <div className="grid gap-3 md:grid-cols-2">
+                                                {[
+                                                    { field: 'name', label: 'Address Name', span: true },
+                                                    { field: 'address', label: 'Address', span: true },
+                                                    { field: 'city', label: 'City' },
+                                                    { field: 'state', label: 'State' },
+                                                    { field: 'pin', label: 'PIN Code' },
+                                                    { field: 'phone', label: 'Phone' }
+                                                ].map(({ field, label, span }) => (
+                                                    <label key={field} className={span ? 'md:col-span-2' : ''}>
+                                                        <span className="mb-1 block text-[10px] font-black uppercase tracking-widest text-gray-600">
+                                                            {label}
+                                                        </span>
+                                                        <input
+                                                            type="text"
+                                                            value={warehouse[field]}
+                                                            onChange={(e) => setShadowfaxWarehouses((prev) => prev.map((entry, i) => (
+                                                                i === index ? { ...entry, [field]: e.target.value } : entry
+                                                            )))}
+                                                            className="w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-sm outline-none transition-all focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
                                                         />
                                                     </label>
                                                 ))}

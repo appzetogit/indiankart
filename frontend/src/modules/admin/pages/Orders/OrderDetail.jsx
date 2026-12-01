@@ -75,6 +75,11 @@ const OrderDetail = () => {
     };
     const getPickupOptions = (mode, source = settings) => {
         if (mode === 'ekart') return getEkartWarehouses(source);
+        if (mode === 'shadowfax') {
+            return Array.isArray(source?.shadowfaxWarehouses)
+                ? source.shadowfaxWarehouses.filter((warehouse) => String(warehouse?.name || '').trim())
+                : [];
+        }
         return Array.isArray(source?.delhiveryWarehouses)
             ? source.delhiveryWarehouses.filter((warehouse) => String(warehouse?.name || '').trim())
             : [];
@@ -140,7 +145,7 @@ const OrderDetail = () => {
         return () => {
             cancelled = true;
         };
-    }, [id, order?.delhivery?.waybill, order?.ekart?.trackingNumber, order?.fulfillment?.mode, order?.status]);
+    }, [id, order?.delhivery?.waybill, order?.ekart?.trackingNumber, order?.shadowfax?.awbNumber, order?.fulfillment?.mode, order?.status]);
 
     if (isLoading && !order) {
         return (
@@ -250,7 +255,7 @@ const OrderDetail = () => {
         // loading when the admin picks a courier. Wait for them rather than
         // booking from the default address without asking.
         let source = settings;
-        if (['delhivery', 'ekart'].includes(mode) && !source) {
+        if (isCourierMode(mode) && !source) {
             if (loadingPickupOptions) return;
             setLoadingPickupOptions(true);
             toast.loading('Loading pickup addresses…', { id: 'pickup-options' });
@@ -265,11 +270,11 @@ const OrderDetail = () => {
             }
         }
         const options = getPickupOptions(mode, source);
-        if (['delhivery', 'ekart'].includes(mode) && options.length > 0) {
+        if (isCourierMode(mode) && options.length > 0) {
             const names = options.map((warehouse) => warehouse.name);
             const preferred = [
                 getShippingPickupLocation(order, mode),
-                mode === 'ekart' ? source?.ekartPickupLocation : source?.delhiveryPickupLocation
+                source?.[`${mode}PickupLocation`]
             ].find((name) => name && names.includes(name));
             setSelectedWarehouse(preferred || names[0]);
             setPendingCourierMode(mode);
@@ -483,6 +488,7 @@ const OrderDetail = () => {
                                 <option value="manual">Manual</option>
                                 <option value="delhivery">Delhivery</option>
                                 <option value="ekart">Ekart</option>
+                                <option value="shadowfax">Shadowfax</option>
                             </select>
                         </div>
                     ) : null}
@@ -987,7 +993,7 @@ const OrderDetail = () => {
                                         <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4">
                                             <p className="text-xs font-bold uppercase tracking-widest text-blue-700">Assign Fulfillment First</p>
                                             <p className="mt-2 text-sm font-semibold text-blue-900">
-                                                Pick Delhivery or Ekart for API-based tracking, or Manual if your team will update each status here.
+                                                Pick Delhivery, Ekart or Shadowfax for API-based tracking, or Manual if your team will update each status here.
                                             </p>
                                         </div>
                                     ) : hasCourierFulfillment ? (
@@ -1022,6 +1028,7 @@ const OrderDetail = () => {
                                                 <option value="manual">Manual</option>
                                                 <option value="delhivery">Delhivery</option>
                                                 <option value="ekart">Ekart</option>
+                                                <option value="shadowfax">Shadowfax</option>
                                             </select>
                                         </div>
 
