@@ -396,8 +396,36 @@ export const testShadowfaxConnection = async () => {
         // Any other answer (404 etc.) means the token was accepted.
     }
 
+    // Ask Shadowfax whether it picks up normal parcels at each pickup pincode.
+    // Coverage is per account and per tier: "Large_Mkt" only (heavy goods)
+    // still rejects a normal parcel with "Pickup pincode … is not serviceable".
+    const pickupPins = [...new Set(pickups.map((entry) => String(entry.pin || '').replace(/\D/g, '')).filter(Boolean))];
+    const unservedPickups = [];
+    if (pickupPins.length) {
+        try {
+            const { data } = await axios.get(`${config.baseUrl}/v1/clients/serviceability/`, {
+                headers: authHeaders(config),
+                params: { service: 'seller_pickup', pincodes: pickupPins.join(',') },
+                timeout: 15000
+            });
+            const served = new Map((Array.isArray(data) ? data : []).map((row) => [String(row?.code), row?.services || []]));
+            pickups.forEach((entry) => {
+                const pin = String(entry.pin || '').replace(/\D/g, '');
+                const services = served.get(pin) || [];
+                if (!services.includes('Marketplace')) {
+                    unservedPickups.push(`${entry.name} (${pin}${services.length ? `: only ${services.join(', ')}` : ': not served'})`);
+                }
+            });
+        } catch (error) {
+            // Coverage could not be checked; the token check above still stands.
+        }
+    }
+
     const problems = [];
     if (!pickups.length) problems.push('add a pickup address');
+    if (unservedPickups.length) {
+        problems.push(`Shadowfax does not pick up normal parcels from ${unservedPickups.join('; ')}. Ask your Shadowfax account manager to enable these pickup pincodes`);
+    }
     if (incompletePickups.length) problems.push(`complete the pickup address${incompletePickups.length > 1 ? 'es' : ''}: ${incompletePickups.join(', ')}`);
 
     return {

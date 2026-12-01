@@ -244,7 +244,10 @@ const OrderDetail = () => {
                     : `Order assigned to ${getShippingProviderLabel(mode)}${pickupLocation ? ` — pickup from ${pickupLocation}` : ''}`
             );
         } catch (error) {
-            toast.error(error.response?.data?.message || 'Failed to assign fulfillment mode');
+            toast.error(error.response?.data?.message || 'Failed to assign fulfillment mode', { duration: 8000 });
+            // The server saved the new error on the order; show it instead of
+            // the previous one.
+            getOrderDetails(id);
         }
     };
 
