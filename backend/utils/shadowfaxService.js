@@ -368,6 +368,47 @@ export const cancelShadowfaxShipment = async (order, remarks = 'Order cancelled 
     }
 };
 
+// Checks the saved token and pickup addresses without booking anything: a
+// tracking lookup for an AWB that does not exist. Shadowfax answers 401/403
+// for a bad token and "not found"/Failure for a good one.
+export const testShadowfaxConnection = async () => {
+    const config = await getShadowfaxSettings();
+    const pickups = (Array.isArray(config.settings?.shadowfaxWarehouses) ? config.settings.shadowfaxWarehouses : [])
+        .filter((entry) => String(entry?.name || '').trim());
+    const incompletePickups = pickups
+        .filter((entry) => ['address', 'city', 'pin', 'phone'].some((field) => !String(entry?.[field] || '').trim()))
+        .map((entry) => entry.name);
+    requireToken(config);
+
+    try {
+        await axios.get(`${config.baseUrl}${TRACK_PATH.replace('{awb}', 'SFXCONNECTIONTEST0')}`, {
+            headers: authHeaders(config),
+            timeout: 15000
+        });
+    } catch (error) {
+        const status = error?.response?.status;
+        if (status === 401 || status === 403) {
+            throw new Error(`Shadowfax rejected the token for ${config.environment}. Check you pasted the ${config.environment === 'production' ? 'Production' : 'Testing'} token and the environment matches.`);
+        }
+        if (!error?.response) {
+            throw new Error(`Could not reach Shadowfax ${config.environment}: ${error.message}`);
+        }
+        // Any other answer (404 etc.) means the token was accepted.
+    }
+
+    const problems = [];
+    if (!pickups.length) problems.push('add a pickup address');
+    if (incompletePickups.length) problems.push(`complete the pickup address${incompletePickups.length > 1 ? 'es' : ''}: ${incompletePickups.join(', ')}`);
+
+    return {
+        ok: problems.length === 0,
+        environment: config.environment,
+        message: problems.length
+            ? `Token works on ${config.environment}. Before shipping: ${problems.join('; ')}.`
+            : `Connected to Shadowfax ${config.environment}. Ready to ship from ${pickups.length} pickup address${pickups.length > 1 ? 'es' : ''}.`
+    };
+};
+
 export const __testables = { getMappedTrackingStep, resolveShadowfaxPickup, buildShipmentPayload, normalizeTrackingResponse };
 
 export { getMappedTrackingStep };

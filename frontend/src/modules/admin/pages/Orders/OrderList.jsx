@@ -8,6 +8,7 @@ import OrderListFilters from '../../components/orders/OrderListFilters';
 import { DATE_RANGE_PRESETS, resolveDateRange } from '../../components/orders/orderDateRange';
 import useNewOrderStore from '../../store/newOrderStore';
 import useSettingsStore from '../../store/settingsStore';
+import { getShadowfaxSetupProblem } from '../../../../utils/shippingProvider';
 import OrderListTable from '../../components/orders/OrderListTable';
 
 const BULK_STATUS_OPTIONS = [
@@ -602,6 +603,10 @@ const OrderList = () => {
         setBulkSerialInputs(nextInputs);
         setBulkSerialTypes(nextTypes);
         setBulkPickupLocation('');
+        if (bulkFulfillmentMode === 'shadowfax' && getShadowfaxSetupProblem(settings)) {
+            toast.error(getShadowfaxSetupProblem(settings), { duration: 7000 });
+            return;
+        }
         setShowBulkFulfillmentModal(true);
 
         // Pre-select the default pickup address (the settings Pickup Location).
@@ -832,7 +837,7 @@ const OrderList = () => {
                             <option value="manual">Manual Delivery</option>
                             <option value="ekart">Ekart</option>
                             <option value="delhivery">Delhivery</option>
-                            <option value="shadowfax">Shadowfax</option>
+                            <option value="shadowfax">{getShadowfaxSetupProblem(settings) ? 'Shadowfax (not set up)' : 'Shadowfax'}</option>
                         </select>
                         <button
                             type="button"

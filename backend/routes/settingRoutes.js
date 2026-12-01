@@ -8,7 +8,8 @@ import {
     getSubCategoryPageLayout,
     getSubCategoryPageSection,
     updateSettings,
-    uploadCategoryPageImage
+    uploadCategoryPageImage,
+    testShadowfax
 } from '../controllers/settingController.js';
 import { protect, protectOptional, admin, can } from '../middleware/authMiddleware.js';
 import { requireSettingsPermission } from '../middleware/settingsPermission.js';
@@ -42,6 +43,9 @@ router.get('/category-page-section/:categoryName/:sectionId', getCategoryPageSec
 router.get('/subcategory-page-config/:categoryName/:subCategoryName', getSubCategoryPageConfig);
 router.get('/subcategory-page-layout/:categoryName/:subCategoryName', getSubCategoryPageLayout);
 router.get('/subcategory-page-section/:categoryName/:subCategoryName/:sectionId', getSubCategoryPageSection);
+
+// Checks the saved token with Shadowfax; sends nothing but a tracking lookup.
+router.post('/shadowfax/test', protect, admin, can('apiCredentials'), testShadowfax);
 
 router.post('/category-page-image', protect, admin, can('categoryPageBuilder', 'subCategoryPageBuilder'), upload.single('image'), uploadCategoryPageImage);
 

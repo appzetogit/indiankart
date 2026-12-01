@@ -137,6 +137,9 @@ const RazorpayCredentials = () => {
     const [ekartWarehouses, setEkartWarehouses] = useState([]);
     // Shadowfax needs the full pickup address on every order.
     const [shadowfaxWarehouses, setShadowfaxWarehouses] = useState([]);
+    // Result of the last "Test connection" click: { ok, message } or null.
+    const [shadowfaxTest, setShadowfaxTest] = useState(null);
+    const [testingShadowfax, setTestingShadowfax] = useState(false);
     const [codePrompt, setCodePrompt] = useState(null); // { mode: 'code' | 'setup', error }
     const [actionCode, setActionCode] = useState('');
     const settings = useSettingsStore((state) => state.settings);
@@ -227,6 +230,19 @@ const RazorpayCredentials = () => {
     const closeCodePrompt = () => {
         setCodePrompt(null);
         setActionCode('');
+    };
+
+    const testShadowfaxConnection = async () => {
+        setTestingShadowfax(true);
+        setShadowfaxTest(null);
+        try {
+            const { data } = await API.post('/settings/shadowfax/test');
+            setShadowfaxTest({ ok: Boolean(data?.ok), message: data?.message || 'Connected.' });
+        } catch (error) {
+            setShadowfaxTest({ ok: false, message: error.response?.data?.message || 'Could not check the Shadowfax connection.' });
+        } finally {
+            setTestingShadowfax(false);
+        }
     };
 
     const handleSubmit = (e) => {
@@ -793,6 +809,33 @@ const RazorpayCredentials = () => {
                         activeSection={activeSection}
                         setActiveSection={setActiveSection}
                     >
+                        <div className={`mb-6 flex flex-col gap-3 rounded-2xl border p-4 md:flex-row md:items-center md:justify-between ${settings?.shadowfaxTokenSet ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}>
+                            <div>
+                                <div className={`text-sm font-black ${settings?.shadowfaxTokenSet ? 'text-emerald-800' : 'text-red-700'}`}>
+                                    {settings?.shadowfaxTokenSet
+                                        ? `Token saved · ${settings?.shadowfaxEnvironment === 'production' ? 'Production' : 'Staging'}`
+                                        : 'Not set up: no Shadowfax token saved'}
+                                </div>
+                                <div className="mt-1 text-xs font-medium text-gray-600">
+                                    {settings?.shadowfaxTokenSet
+                                        ? `${(settings?.shadowfaxWarehouses || []).length} pickup address${(settings?.shadowfaxWarehouses || []).length === 1 ? '' : 'es'} saved. Click Test connection to check the token works.`
+                                        : 'Paste the token below, add a pickup address, then click Save Credentials. Orders can\'t be shipped with Shadowfax until then.'}
+                                </div>
+                                {shadowfaxTest && (
+                                    <div className={`mt-2 text-xs font-bold ${shadowfaxTest.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                                        {shadowfaxTest.ok ? '✓ ' : '✕ '}{shadowfaxTest.message}
+                                    </div>
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={testShadowfaxConnection}
+                                disabled={testingShadowfax || !settings?.shadowfaxTokenSet}
+                                className={`shrink-0 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-widest transition-all ${testingShadowfax || !settings?.shadowfaxTokenSet ? 'cursor-not-allowed bg-gray-200 text-gray-500' : 'bg-amber-500 text-white hover:bg-amber-600'}`}
+                            >
+                                {testingShadowfax ? 'Testing…' : 'Test connection'}
+                            </button>
+                        </div>
                         <div className="grid gap-6 md:grid-cols-2">
                             <label className="block">
                                 <span className="mb-2 block text-[11px] font-black uppercase tracking-[0.18em] text-gray-600">

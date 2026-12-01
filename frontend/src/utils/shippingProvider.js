@@ -54,3 +54,18 @@ export const getShippingPickupLocation = (order, mode) => (
 export const getShippingSyncedAt = (order, mode) => (
     isCourierMode(mode) ? order?.[mode]?.syncedAt || null : null
 );
+
+// Why Shadowfax can't book yet, or '' when it can. Uses the admin settings
+// copy (shadowfaxTokenSet is only sent to admins).
+export const getShadowfaxSetupProblem = (settings) => {
+    if (!settings || settings.shadowfaxTokenSet === undefined) return '';
+    if (!settings.shadowfaxTokenSet) {
+        return 'Shadowfax is not set up yet: save its API token in Settings > API Credentials > Shadowfax.';
+    }
+    const pickups = (Array.isArray(settings.shadowfaxWarehouses) ? settings.shadowfaxWarehouses : [])
+        .filter((entry) => String(entry?.name || '').trim());
+    if (!pickups.length) {
+        return 'Add a Shadowfax pickup address in Settings > API Credentials > Shadowfax first.';
+    }
+    return '';
+};

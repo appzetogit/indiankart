@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import useOrderStore from '../../store/orderStore';
 import InvoiceGenerator from '../../components/orders/InvoiceGenerator';
 import API from '../../../../services/api';
-import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getTrackingIdentifierLabel, getShippingError, getShippingPickupLocation, getShippingSyncedAt, isCourierMode } from '../../../../utils/shippingProvider';
+import { getFulfillmentMode, getShippingProviderLabel, getTrackingIdentifier, getTrackingIdentifierLabel, getShippingError, getShippingPickupLocation, getShippingSyncedAt, isCourierMode, getShadowfaxSetupProblem } from '../../../../utils/shippingProvider';
 import { getOrderedItemDisplayName, getVariantDetails } from '../../../../utils/orderItemDisplay';
 import { getAdminPaymentStatus, getAdminPaymentStatusClass } from '../../utils/paymentStatus';
 import useSettingsStore from '../../store/settingsStore';
@@ -269,6 +269,14 @@ const OrderDetail = () => {
                 toast.dismiss('pickup-options');
             }
         }
+        // Say what's missing up front instead of a failed booking.
+        if (mode === 'shadowfax') {
+            const problem = getShadowfaxSetupProblem(source);
+            if (problem) {
+                toast.error(problem, { duration: 7000 });
+                return;
+            }
+        }
         const options = getPickupOptions(mode, source);
         if (isCourierMode(mode) && options.length > 0) {
             const names = options.map((warehouse) => warehouse.name);
@@ -488,7 +496,7 @@ const OrderDetail = () => {
                                 <option value="manual">Manual</option>
                                 <option value="delhivery">Delhivery</option>
                                 <option value="ekart">Ekart</option>
-                                <option value="shadowfax">Shadowfax</option>
+                                <option value="shadowfax">{getShadowfaxSetupProblem(settings) ? 'Shadowfax (not set up)' : 'Shadowfax'}</option>
                             </select>
                         </div>
                     ) : null}
@@ -1028,7 +1036,7 @@ const OrderDetail = () => {
                                                 <option value="manual">Manual</option>
                                                 <option value="delhivery">Delhivery</option>
                                                 <option value="ekart">Ekart</option>
-                                                <option value="shadowfax">Shadowfax</option>
+                                                <option value="shadowfax">{getShadowfaxSetupProblem(settings) ? 'Shadowfax (not set up)' : 'Shadowfax'}</option>
                                             </select>
                                         </div>
 

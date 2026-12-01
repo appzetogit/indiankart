@@ -4,8 +4,25 @@ import { scrubForCustomer, scrubHiddenProductItems, getHiddenProductIds } from '
 import { uploadBufferToCloudinary } from '../utils/cloudinaryUpload.js';
 import Product from '../models/Product.js';
 import mongoose from 'mongoose';
+import { testShadowfaxConnection } from '../utils/shadowfaxService.js';
 
 const normalizeSettingKey = (value) => String(value || '').trim().toLowerCase();
+
+const isShadowfaxTokenSaved = async () => {
+    const doc = await Setting.findOne().select('+shadowfaxToken').lean();
+    return Boolean(String(doc?.shadowfaxToken || '').trim());
+};
+
+// @desc    Check the saved Shadowfax token against Shadowfax
+// @route   POST /api/settings/shadowfax/test
+// @access  Private/Admin (API Credentials)
+const testShadowfax = async (req, res) => {
+    try {
+        res.json(await testShadowfaxConnection());
+    } catch (error) {
+        res.status(400).json({ ok: false, message: error.message });
+    }
+};
 
 // Delhivery matches the pickup warehouse on an exact name, so trim but never
 // otherwise rewrite `name`. Entries without a name are dropped - they would only
@@ -281,6 +298,10 @@ const getSettings = async (req, res) => {
         // customers. Admins (who edit and save these catalogs) get them intact.
         if (!isAdminViewer && !req.isAdminViewer) {
             settings = scrubHiddenProductItems(settings, await getHiddenProductIds());
+        }
+        // The token itself is never sent; admins see whether one is saved.
+        if (isAdminViewer && !req.query.view) {
+            settings = { ...settings, shadowfaxTokenSet: await isShadowfaxTokenSaved() };
         }
         res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
         res.json(settings);
@@ -632,7 +653,7 @@ const updateSettings = async (req, res) => {
             }
 
             const updatedSettings = await settings.save();
-            res.json(updatedSettings);
+            res.json({ ...updatedSettings.toObject(), shadowfaxTokenSet: await isShadowfaxTokenSaved() });
         } else {
             // Create new settings if not exists
             const newSettings = await Setting.create({
@@ -735,5 +756,6 @@ export {
     getSubCategoryPageLayout,
     getSubCategoryPageSection,
     updateSettings,
-    uploadCategoryPageImage
+    uploadCategoryPageImage,
+    testShadowfax
 };
