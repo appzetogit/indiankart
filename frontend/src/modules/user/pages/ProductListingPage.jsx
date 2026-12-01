@@ -40,7 +40,9 @@ const ProductListingPage = () => {
     const [showSortModal, setShowSortModal] = useState(false);
     const [showFilterModal, setShowFilterModal] = useState(false);
     const [sortBy, setSortBy] = useState('popularity');
-    const [filterRange, setFilterRange] = useState([0, 100000]);
+    // [min, max]; max null means no upper limit. A default cap of ₹1,00,000
+    // used to hide every product above it before any filter was chosen.
+    const [filterRange, setFilterRange] = useState([0, null]);
     const [selectedBrands, setSelectedBrands] = useState([]);
     const [selectedRam, setSelectedRam] = useState([]);
     const [selectedCategories, setSelectedCategories] = useState([]);
@@ -127,7 +129,7 @@ const ProductListingPage = () => {
         let updated = [...filteredProducts];
 
         // Apply Price Filter
-        updated = updated.filter(p => p.price >= filterRange[0] && p.price <= filterRange[1]);
+        updated = updated.filter(p => p.price >= filterRange[0] && (filterRange[1] == null || p.price <= filterRange[1]));
 
         // Apply Category Filter
         if (selectedCategories.length > 0) {
@@ -178,7 +180,8 @@ const ProductListingPage = () => {
     };
 
     const handlePriceInputChange = (index, value) => {
-        const numValue = parseInt(value) || 0;
+        // An empty Max box means no upper limit.
+        const numValue = index === 1 && String(value).trim() === '' ? null : (parseInt(value) || 0);
         const newRange = [...filterRange];
         newRange[index] = numValue;
         setFilterRange(newRange);
@@ -423,7 +426,8 @@ const ProductListingPage = () => {
                                                 <span className="font-black text-sm text-gray-900">₹</span>
                                                 <input
                                                     type="number"
-                                                    value={filterRange[1]}
+                                                    value={filterRange[1] ?? ''}
+                                                    placeholder="Any"
                                                     onChange={(e) => handlePriceInputChange(1, e.target.value)}
                                                     className="w-full bg-transparent font-black text-sm text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                                 />
@@ -456,7 +460,7 @@ const ProductListingPage = () => {
                         <div className="p-4 border-t bg-white flex gap-4 shadow-[0_-10px_30px_rgba(0,0,0,0.05)]">
                             <button
                                 onClick={() => {
-                                    setFilterRange([0, 100000]);
+                                    setFilterRange([0, null]);
                                     setSelectedBrands([]);
                                     setSelectedRam([]);
                                     setSelectedCategories([]);
