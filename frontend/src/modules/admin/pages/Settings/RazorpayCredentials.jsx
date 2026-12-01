@@ -143,9 +143,13 @@ const RazorpayCredentials = () => {
     const loading = useSettingsStore((state) => state.isLoading);
     const fetchSettings = useSettingsStore((state) => state.fetchSettings);
     const updateSettings = useSettingsStore((state) => state.updateSettings);
+    // Saving sends every credential field, so it must start from the full admin
+    // copy; a public copy would blank the saved keys and addresses.
+    const isAdminCopy = useSettingsStore((state) => state.isAdminCopy);
 
     useEffect(() => {
-        fetchSettings().catch((error) => {
+        // Always load fresh: this page writes credentials back.
+        fetchSettings(true).catch((error) => {
             console.error('Failed to fetch API credentials:', error);
             toast.error('Failed to load API credentials');
         });
@@ -240,6 +244,10 @@ const RazorpayCredentials = () => {
     };
 
     const saveCredentials = async (code) => {
+        if (!isAdminCopy) {
+            toast.error('Your saved settings did not load. Reload the page before saving, or existing credentials would be cleared.');
+            return;
+        }
         setSaving(true);
 
         try {
