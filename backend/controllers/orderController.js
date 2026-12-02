@@ -2006,6 +2006,44 @@ const asCsvText = (value) => {
     return `="${stringValue}"`;
 };
 
+// Exactly what formatOrderExportRows reads.
+const ORDER_EXPORT_SELECT = [
+    'displayId',
+    'invoiceNumber',
+    'createdAt',
+    'user',
+    'status',
+    'paymentMethod',
+    'paymentResult.status',
+    'paymentResult.id',
+    'isPaid',
+    'paidAt',
+    'deliveredAt',
+    'itemsPrice',
+    'shippingPrice',
+    'taxPrice',
+    'coupon.code',
+    'coupon.discount',
+    'referral.code',
+    'referral.agentName',
+    'referral.commissionAmount',
+    'totalPrice',
+    'fulfillment.mode',
+    'delhivery.waybill',
+    'ekart.trackingNumber',
+    'shadowfax.awbNumber',
+    'shippingAddress',
+    'retailerDetails',
+    'transactionId',
+    'orderItems.name',
+    'orderItems.product',
+    'orderItems.variant',
+    'orderItems.qty',
+    'orderItems.price',
+    'orderItems.serialNumber',
+    'orderItems.serialType'
+].join(' ');
+
 // One row per order item so Variant / Serial / IMEI get real columns.
 const formatOrderExportRows = (order) => {
     const items = Array.isArray(order?.orderItems) ? order.orderItems : [];
@@ -2149,10 +2187,15 @@ export const exportOrdersCsv = async (req, res) => {
         res.write(`\uFEFF${headers.map(escapeCsvCell).join(',')}\n`);
 
         let exportQuery = Order.find(filter)
-            // Export needs payment/delivery/coupon fields the list view does not select.
-            .select(`${ORDER_LIST_SELECT} isPaid paidAt isDelivered deliveredAt coupon`)
+            // Only the fields the CSV prints: the database link is slow (about
+            // 100 KB/s), so the full order documents made "All time" take over
+            // a minute and the proxy cut the download off.
+            .select(ORDER_EXPORT_SELECT)
             .populate('user', 'name email phone')
             .sort({ createdAt: -1 })
+            // Small batches keep rows flowing to the browser, so the proxy's
+            // 60 s idle timeout never fires on a long export.
+            .batchSize(100)
             .lean();
 
         if (hasPagination) {

@@ -1,6 +1,8 @@
 import re
 import sys
 
+import utils.transport
+import utils.session
 def remove_dark_classes(filepath):
     """Remove dark mode Tailwind classes from a file"""
     with open(filepath, 'r', encoding='utf-8') as f:
