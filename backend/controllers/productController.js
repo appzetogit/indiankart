@@ -1185,35 +1185,58 @@ export const getProductViewProducts = async (req, res) => {
         const endDate = String(req.query.endDate || '').trim();
         const hasRange = Boolean(startDate || endDate);
 
-        const products = await Product.find({})
-            .select(`id name image brand category viewCount +viewStatsByState${hasRange ? ' +dailyViewStats' : ''}`)
-            .sort({ viewCount: -1, id: 1 })
-            .lean();
-
         if (!hasRange) {
+            const products = await Product.find({})
+                .select('id name image brand category viewCount +viewStatsByState')
+                .sort({ viewCount: -1, id: 1 })
+                .lean();
             return res.json(products);
         }
 
-        // dailyViewStats keys are yyyy-mm-dd (IST), so plain string compare is enough.
-        const scoped = products
-            .map(({ dailyViewStats, ...product }) => {
-                const days = (Array.isArray(dailyViewStats) ? dailyViewStats : [])
-                    .filter((entry) => {
-                        const date = String(entry?.date || '');
-                        if (!date) return false;
-                        if (startDate && date < startDate) return false;
-                        if (endDate && date > endDate) return false;
-                        return true;
-                    });
+        // Sum the range inside MongoDB. dailyViewStats holds every visitor's
+        // session id per day (megabytes across all products), and the database
+        // link is slow, so loading it here took ~30 s per request.
+        // Keys are yyyy-mm-dd (IST), so plain string compare is enough.
+        const dayConditions = [{ $ne: [{ $ifNull: ['$$day.date', ''] }, ''] }];
+        if (startDate) dayConditions.push({ $gte: ['$$day.date', startDate] });
+        if (endDate) dayConditions.push({ $lte: ['$$day.date', endDate] });
 
-                return {
-                    ...product,
-                    totalViewCount: Number(product.viewCount || 0),
-                    viewCount: days.reduce((sum, entry) => sum + (Number(entry?.views) || 0), 0),
-                    rangeVisitors: days.reduce((sum, entry) => sum + (Number(entry?.visitors) || 0), 0)
-                };
-            })
-            .sort((a, b) => b.viewCount - a.viewCount);
+        const scoped = await Product.aggregate([
+            {
+                $project: {
+                    _id: 1,
+                    id: 1,
+                    name: 1,
+                    image: 1,
+                    brand: 1,
+                    category: 1,
+                    viewStatsByState: 1,
+                    totalViewCount: { $ifNull: ['$viewCount', 0] },
+                    days: {
+                        $filter: {
+                            input: { $ifNull: ['$dailyViewStats', []] },
+                            as: 'day',
+                            cond: { $and: dayConditions }
+                        }
+                    }
+                }
+            },
+            {
+                $project: {
+                    _id: 1,
+                    id: 1,
+                    name: 1,
+                    image: 1,
+                    brand: 1,
+                    category: 1,
+                    viewStatsByState: 1,
+                    totalViewCount: 1,
+                    viewCount: { $sum: '$days.views' },
+                    rangeVisitors: { $sum: '$days.visitors' }
+                }
+            },
+            { $sort: { viewCount: -1, id: 1 } }
+        ]);
 
         return res.json(scoped);
     } catch (error) {
